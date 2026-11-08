@@ -8,7 +8,8 @@ use crate::{
 
 #[derive(Debug, Clone)]
 struct MethodCandidate {
-    call: ResolvedCall,
+    target: CallTarget,
+    sig: FnSig,
     receiver_adjustment: UseAdjustment,
 }
 
@@ -953,14 +954,15 @@ impl BodyChecker<'_> {
         };
 
         let def_id = self.ctx.node_def(callee.id);
-        let call = if let Some(function) = def_id.and_then(|id| id.as_function_def(self.ctx)) {
-            ResolvedCall {
-                target: CallTarget::User(def_id.expect("function is resolved")),
-                sig: function
+        let function = def_id.and_then(|id| id.as_function_def(self.ctx));
+        let (target, sig) = if let Some(function) = function {
+            (
+                CallTarget::User(def_id.expect("function is resolved")),
+                function
                     .sig
                     .clone()
                     .expect("function signature is resolved"),
-            }
+            )
         } else {
             // builtin function / clone
             if def_id.is_some_and(|id: DefId| {
@@ -1025,7 +1027,7 @@ impl BodyChecker<'_> {
         };
 
         // Explicit associated calls pass the receiver as an ordinary argument.
-        let params = call.sig.receiver.iter().chain(&call.sig.params);
+        let params = sig.receiver.iter().chain(&sig.params);
         let param_count = params.clone().count();
         if expr.args.len() != param_count {
             self.diagnostics.push(Diagnostic::new(
@@ -1043,15 +1045,15 @@ impl BodyChecker<'_> {
             diverged |= self.check_expr(arg, Some(param))?;
         }
 
-        self.ctx.record_node_ty(id, call.sig.result.clone());
-        self.ctx.record_node_call(id, call);
+        self.ctx.record_node_ty(id, sig.result);
+        self.ctx.record_node_call_target(id, target);
         if let Some(expected) = expected {
             self.coerce_node(id, expected, span.clone())?;
         }
         Ok(diverged)
     }
 
-    fn lookup_builtin_call(&self, owner: Option<&Ty>, name: &str) -> Option<ResolvedCall> {
+    fn lookup_builtin_call(&self, owner: Option<&Ty>, name: &str) -> Option<(CallTarget, FnSig)> {
         let reference = |ty: &Ty, is_mut| Ty::Ref {
             is_mut,
             inner: Box::new(ty.clone()),
@@ -1114,17 +1116,17 @@ impl BodyChecker<'_> {
             }
             _ => return None,
         };
-        Some(ResolvedCall {
-            target: CallTarget::Builtin { op, type_arg },
-            sig: FnSig {
+        Some((
+            CallTarget::Builtin { op, type_arg },
+            FnSig {
                 receiver,
                 params,
                 result,
             },
-        })
+        ))
     }
 
-    fn lookup_method(&self, receiver: &Ty, name: &str) -> Option<ResolvedCall> {
+    fn lookup_method(&self, receiver: &Ty, name: &str) -> Option<(CallTarget, FnSig)> {
         let owner = match receiver {
             Ty::Ref { inner, .. } => inner.as_ref(),
             ty => ty,
@@ -1140,17 +1142,14 @@ impl BodyChecker<'_> {
                 if let Some(function) = def.as_function_def(self.ctx) {
                     let sig = function.sig.as_ref().expect("method signature is resolved");
                     if sig.receiver.as_ref() == Some(receiver) {
-                        return Some(ResolvedCall {
-                            target: CallTarget::User(def),
-                            sig: sig.clone(),
-                        });
+                        return Some((CallTarget::User(def), sig.clone()));
                     }
                 }
             }
         }
 
         self.lookup_builtin_call(Some(owner), name)
-            .filter(|call| call.sig.receiver.as_ref() == Some(receiver))
+            .filter(|(_, sig)| sig.receiver.as_ref() == Some(receiver))
     }
 
     fn check_method_call(
@@ -1190,7 +1189,7 @@ impl BodyChecker<'_> {
                         inner: Box::new(receiver_ty.clone()),
                     },
                 };
-                let Some(call) = self.lookup_method(&target, &name.name) else {
+                let Some((call_target, sig)) = self.lookup_method(&target, &name.name) else {
                     continue;
                 };
 
@@ -1210,7 +1209,8 @@ impl BodyChecker<'_> {
                     steps.push(Adjustment::Borrow { is_mut });
                 }
                 break 'lookup MethodCandidate {
-                    call,
+                    target: call_target,
+                    sig,
                     receiver_adjustment: UseAdjustment { target, steps },
                 };
             }
@@ -1252,24 +1252,24 @@ impl BodyChecker<'_> {
         self.ctx
             .record_node_adjustment(expr.receiver.id, selected.receiver_adjustment);
 
-        let call = selected.call;
-        if expr.args.len() != call.sig.params.len() {
+        let sig = selected.sig;
+        if expr.args.len() != sig.params.len() {
             self.diagnostics.push(Diagnostic::new(
                 format!(
                     "expected {} argument(s), found {}",
-                    call.sig.params.len(),
+                    sig.params.len(),
                     expr.args.len()
                 ),
                 span.clone(),
             ));
             return Err(());
         }
-        for (arg, param) in expr.args.iter().zip(&call.sig.params) {
+        for (arg, param) in expr.args.iter().zip(&sig.params) {
             diverged |= self.check_expr(arg, Some(param))?;
         }
 
-        self.ctx.record_node_ty(id, call.sig.result.clone());
-        self.ctx.record_node_call(id, call);
+        self.ctx.record_node_ty(id, sig.result);
+        self.ctx.record_node_call_target(id, selected.target);
         if let Some(expected) = expected {
             self.coerce_node(id, expected, span.clone())?;
         }

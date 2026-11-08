@@ -560,8 +560,8 @@ impl IrLowerer<'_> {
     fn lower_call(&mut self, id: ast::AstNodeId, call_expr: &CallExpr) -> Result<LoweredExpr, ()> {
         use semantic::{BuiltinOp as Op, CallTarget::*};
 
-        let target = self.semantic.node_call(id).unwrap();
-        let function_id = match &target.target {
+        let target = self.semantic.node_call_target(id).unwrap();
+        let function_id = match target {
             Builtin {
                 op: op @ (Op::GetI32 | Op::PrintI32 | Op::PrintlnI32),
                 ..
@@ -650,8 +650,8 @@ impl IrLowerer<'_> {
     ) -> Result<LoweredExpr, ()> {
         use semantic::{BuiltinOp as Op, CallTarget::*};
 
-        let target = self.semantic.node_call(id).unwrap();
-        let function_id = match &target.target {
+        let target = self.semantic.node_call_target(id).unwrap();
+        let function_id = match target {
             User(def) => self.functions[def],
             Builtin {
                 op: Op::ArrayLen, ..

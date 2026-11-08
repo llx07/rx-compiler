@@ -469,7 +469,7 @@ pub struct NodeInfo {
 pub struct ExprSemantics {
     pub place: Option<PlaceInfo>,
     pub adjustment: Option<UseAdjustment>,
-    pub call: Option<ResolvedCall>,
+    pub call_target: Option<CallTarget>,
     pub jump: Option<JumpTarget>,
 }
 
@@ -490,12 +490,6 @@ pub enum Adjustment {
     Deref,
     Borrow { is_mut: bool },
     MaterializeTemporary,
-}
-
-#[derive(Debug, Clone)]
-pub struct ResolvedCall {
-    pub target: CallTarget,
-    pub sig: FnSig,
 }
 
 #[derive(Debug, Clone)]
@@ -644,20 +638,20 @@ impl SemanticCtx {
             .place = Some(place);
     }
 
-    pub fn node_call(&self, node: AstNodeId) -> Option<&ResolvedCall> {
+    pub fn node_call_target(&self, node: AstNodeId) -> Option<&CallTarget> {
         self.node_info
             .get(&node)
             .and_then(|info| info.expr.as_ref())
-            .and_then(|expr| expr.call.as_ref())
+            .and_then(|expr| expr.call_target.as_ref())
     }
 
-    pub fn record_node_call(&mut self, node: AstNodeId, call: ResolvedCall) {
+    pub fn record_node_call_target(&mut self, node: AstNodeId, target: CallTarget) {
         self.node_info
             .entry(node)
             .or_default()
             .expr
             .get_or_insert_with(ExprSemantics::default)
-            .call = Some(call);
+            .call_target = Some(target);
     }
 
     pub fn node_jump(&self, node: AstNodeId) -> Option<JumpTarget> {
