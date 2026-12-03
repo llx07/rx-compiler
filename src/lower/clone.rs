@@ -89,9 +89,10 @@ impl IrLowerer<'_> {
                     ),
                     Ty::Vec(elem) => {
                         let len = original.field(1, Ty::USize, self).as_value(self);
+                        let size = self.size_of(&self.lower_ty(elem.as_ref().clone()));
                         self.builder.call(
                             self.runtime_functions[&RuntimeFunction::VecNewWithSize],
-                            vec![cloned_ptr, len, Operand::const_i32(self.size_of(elem))],
+                            vec![cloned_ptr, len, Operand::const_i32(size)],
                         );
                         let data_ty = Ty::Ref {
                             is_mut: false,
@@ -146,11 +147,12 @@ impl IrLowerer<'_> {
                 let source = original.deref(self);
                 let cloned = self.lower_clone(source).as_value(self);
 
+                let ir_ty = self.lower_ty(inner_ty.as_ref().clone());
                 let result = self.builder.call(
                     self.runtime_functions[&RuntimeFunction::Alloc],
                     vec![
-                        Operand::const_i32(self.size_of(inner_ty)),
-                        Operand::const_i32(self.align_of(inner_ty)),
+                        Operand::const_i32(self.size_of(&ir_ty)),
+                        Operand::const_i32(self.align_of(&ir_ty)),
                     ],
                 );
                 self.builder.store(cloned, result);

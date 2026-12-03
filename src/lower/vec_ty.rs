@@ -46,9 +46,10 @@ impl IrLowerer<'_> {
     ) -> Result<LoweredExpr, ()> {
         let vec_ptr = self.lower_expr(receiver)?.deref_all(self).as_place(self);
         let value = self.lower_expr(value)?.as_place(self);
+        let size = self.size_of(&self.lower_ty(inner_ty.clone()));
         self.builder.call(
             self.runtime_functions[&RuntimeFunction::VecPush],
-            vec![vec_ptr, value, Operand::const_i32(self.size_of(inner_ty))],
+            vec![vec_ptr, value, Operand::const_i32(size)],
         );
         Ok(LoweredExpr::value(Ty::Unit, Operand::Void))
     }
@@ -61,17 +62,12 @@ impl IrLowerer<'_> {
     ) -> Result<LoweredExpr, ()> {
         let vec_ptr = self.lower_expr(receiver)?.deref_all(self).as_place(self);
         let index = self.lower_expr(index)?.as_value(self);
-        let result = self
-            .builder
-            .alloca_in_entry(self.lower_ty(inner_ty.clone()));
+        let ir_ty = self.lower_ty(inner_ty.clone());
+        let size = self.size_of(&ir_ty);
+        let result = self.builder.alloca_in_entry(ir_ty);
         self.builder.call(
             self.runtime_functions[&RuntimeFunction::VecRemove],
-            vec![
-                vec_ptr,
-                index,
-                result,
-                Operand::const_i32(self.size_of(inner_ty)),
-            ],
+            vec![vec_ptr, index, result, Operand::const_i32(size)],
         );
         Ok(LoweredExpr::place(inner_ty.clone(), result))
     }

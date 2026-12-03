@@ -7,7 +7,7 @@ use super::{
 };
 
 pub struct Builder {
-    module: Module,
+    pub(crate) module: Module,
     current_function: Option<FunctionId>,
     current_block_id: Option<BlockId>,
 }

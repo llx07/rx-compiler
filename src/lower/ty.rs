@@ -37,54 +37,43 @@ impl IrLowerer<'_> {
     }
 
     /// Returns the storage size in bytes for RV32, including aggregate padding.
-    pub(super) fn size_of(&self, ty: &Ty) -> u32 {
+    pub(super) fn size_of(&self, ty: &IrTy) -> u32 {
         match ty {
-            Ty::Unit | Ty::Never => 0,
-            Ty::Bool => 1,
-            Ty::I32 | Ty::U32 | Ty::ISize | Ty::USize | Ty::Ref { .. } | Ty::Box(_) => 4,
-            Ty::Vec(_) => 12,
-            Ty::Array { elem, len } => self.size_of(elem) * *len as u32,
-            Ty::Struct(type_id) => {
-                let TypeDef::Struct(structure) = self.semantic.get_type_def(*type_id) else {
-                    unreachable!("struct type must refer to a struct definition")
-                };
+            IrTy::Void => 0,
+            IrTy::I1 | IrTy::I8 => 1,
+            IrTy::I32 | IrTy::Ptr => 4,
+            IrTy::Array { element, len } => self.size_of(element) * len,
+            IrTy::Struct(id) => {
+                let fields = self.builder.module.structs[u32::from(*id) as usize]
+                    .fields
+                    .as_ref()
+                    .expect("struct must be defined before computing its layout");
                 let mut size = 0u32;
-                for (_, field) in structure.fields.iter() {
-                    let ty = field.ty.as_ref().expect("field type must be resolved");
-                    let align = self.align_of(ty);
-                    size = size.div_ceil(align) * align + self.size_of(ty);
+                let mut align = 1;
+                for field in fields {
+                    let field_align = self.align_of(field);
+                    size = size.next_multiple_of(field_align) + self.size_of(field);
+                    align = align.max(field_align);
                 }
-                let align = self.align_of(ty);
-                size.div_ceil(align) * align
+                size.next_multiple_of(align)
             }
         }
     }
 
     /// Returns the natural storage alignment in bytes for RV32.
-    pub(super) fn align_of(&self, ty: &Ty) -> u32 {
+    pub(super) fn align_of(&self, ty: &IrTy) -> u32 {
         match ty {
-            Ty::Bool | Ty::Unit | Ty::Never => 1,
-            Ty::I32
-            | Ty::U32
-            | Ty::ISize
-            | Ty::USize
-            | Ty::Ref { .. }
-            | Ty::Box(_)
-            | Ty::Vec(_) => 4,
-            Ty::Array { elem, .. } => self.align_of(elem),
-            Ty::Struct(type_id) => {
-                let TypeDef::Struct(structure) = self.semantic.get_type_def(*type_id) else {
-                    unreachable!("struct type must refer to a struct definition")
-                };
-                structure
-                    .fields
-                    .iter()
-                    .map(|(_, field)| {
-                        self.align_of(field.ty.as_ref().expect("field type must be resolved"))
-                    })
-                    .max()
-                    .unwrap_or(1)
-            }
+            IrTy::Void | IrTy::I1 | IrTy::I8 => 1,
+            IrTy::I32 | IrTy::Ptr => 4,
+            IrTy::Array { element, .. } => self.align_of(element),
+            IrTy::Struct(id) => self.builder.module.structs[u32::from(*id) as usize]
+                .fields
+                .as_ref()
+                .expect("struct must be defined before computing its layout")
+                .iter()
+                .map(|field| self.align_of(field))
+                .max()
+                .unwrap_or(1),
         }
     }
 

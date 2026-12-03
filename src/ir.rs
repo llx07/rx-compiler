@@ -4,6 +4,12 @@ pub mod printer;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct StructId(u32);
 
+impl From<StructId> for u32 {
+    fn from(id: StructId) -> Self {
+        id.0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FunctionId(u32);
 
