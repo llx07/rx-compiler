@@ -110,14 +110,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
-    if args.stage == CompileStage::Ir {
-        let module = lower::lower(&ast, &ctx);
-        let text = ir::printer::emit_module(&module);
-        let mut output = output_writer(args.output.as_deref())?;
-        output.write_all(text.as_bytes())?;
-        output.flush()?;
-        return Ok(());
-    }
-
+    let module = lower::lower(&ast, &ctx);
+    let text = match args.stage {
+        CompileStage::Ir => ir::printer::emit_module(&module),
+        CompileStage::CodeGen => codegen::emit_module(&module),
+        _ => unreachable!(),
+    };
+    let mut output = output_writer(args.output.as_deref())?;
+    output.write_all(text.as_bytes())?;
+    output.flush()?;
     Ok(())
 }
