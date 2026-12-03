@@ -91,11 +91,12 @@ fn emit_inst(
         InstructionKind::Load { ty, ptr } => {
             write!(out, "load {}, ptr {}", format_ty(ty), format_operand(*ptr)).unwrap();
         }
-        InstructionKind::Store { value, ptr } => {
+        InstructionKind::Store { ty, value, ptr } => {
             write!(
                 out,
-                "store {}, ptr {}",
-                format_typed_operand(*value, function),
+                "store {} {}, ptr {}",
+                format_ty(ty),
+                format_operand(*value),
                 format_operand(*ptr)
             )
             .unwrap();

@@ -189,6 +189,7 @@ pub enum InstructionKind {
         ptr: Operand,
     },
     Store {
+        ty: IrTy,
         value: Operand,
         ptr: Operand,
     },

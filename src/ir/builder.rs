@@ -141,7 +141,10 @@ impl Builder {
     }
 
     pub fn store(&mut self, value: Operand, ptr: Operand) {
-        self.append_instruction(InstructionKind::Store { value, ptr });
+        let function =
+            &self.module.functions[self.current_function.expect("no function selected").0 as usize];
+        let ty = value.ty(function).clone();
+        self.append_instruction(InstructionKind::Store { ty, value, ptr });
     }
 
     pub fn get_element_ptr(
