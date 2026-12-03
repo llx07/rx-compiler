@@ -1,5 +1,7 @@
 use crate::ir::{Function, InstId, InstructionKind, Module};
 
+use super::ARGUMENT_REGISTERS;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StackSlot {
     pub offset: u32,
@@ -9,6 +11,7 @@ pub struct StackSlot {
 pub struct StackLayout {
     /// Slot area size before frame alignment.
     pub size: u32,
+    pub return_address: StackSlot,
     parameters: Vec<StackSlot>,
     instructions: Vec<Option<StackSlot>>,
 }
@@ -16,7 +19,21 @@ pub struct StackLayout {
 impl StackLayout {
     pub fn new(module: &Module, function: &Function) -> Option<Self> {
         let body = function.body.as_ref()?;
-        let mut size = 4u32; // HACK: start from 4 for saving ra
+        let max_args = body
+            .instructions
+            .iter()
+            .filter_map(|inst| match &inst.kind {
+                InstructionKind::Call { args, .. } => Some(args.len()),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0);
+        // The callee reads stack arguments starting at the caller's sp.
+        let return_address = StackSlot {
+            offset: max_args.saturating_sub(ARGUMENT_REGISTERS.len()) as u32 * 4,
+            size: 4,
+        };
+        let mut size = return_address.offset + return_address.size;
         let mut allocate = |ty| {
             let offset = size.next_multiple_of(module.align_of(ty));
             let slot = StackSlot {
@@ -48,6 +65,7 @@ impl StackLayout {
 
         Some(Self {
             size,
+            return_address,
             parameters,
             instructions,
         })

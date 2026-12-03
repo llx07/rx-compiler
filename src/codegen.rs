@@ -14,6 +14,8 @@ use self::asm::emit_addi;
 use self::register::Register::{self, A0, A1, A2, A3, A4, A5, A6, A7, Ra, Sp, T0, T1, T6, Zero};
 use self::stack::{StackLayout, StackSlot};
 
+const ARGUMENT_REGISTERS: [Register; 8] = [A0, A1, A2, A3, A4, A5, A6, A7];
+
 pub fn emit_module(module: &Module) -> String {
     let mut out = String::from(".text\n");
     for function in &module.functions {
@@ -67,10 +69,8 @@ impl FunctionCodegen<'_> {
     }
 
     fn emit_prologue(&mut self) {
-        const ARGUMENT_REGISTERS: [Register; 8] = [A0, A1, A2, A3, A4, A5, A6, A7];
-
         emit_addi(self.out, Sp, Sp, -(self.frame_size as i32), T6);
-        emit_mem(self.out, asm::MemoryOp::Sw, Ra, Sp, 0, T6);
+        self.store_slot(self.stack.return_address, Ra, T6);
 
         for (index, ty) in self.function.signature.params.iter().enumerate() {
             match ty {
@@ -93,7 +93,7 @@ impl FunctionCodegen<'_> {
     }
 
     fn emit_epilogue(&mut self) {
-        emit_mem(self.out, asm::MemoryOp::Lw, Ra, Sp, 0, T6);
+        self.load_slot(self.stack.return_address, Ra, T6);
         emit_addi(self.out, Sp, Sp, self.frame_size as i32, T6);
 
         writeln!(self.out, "ret").unwrap();
