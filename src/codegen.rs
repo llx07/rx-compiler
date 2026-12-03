@@ -61,7 +61,7 @@ impl FunctionCodegen<'_> {
         self.emit_prologue();
         for (index, block) in body.blocks.iter().enumerate() {
             writeln!(self.out, ".L{name}.bb{index}:").unwrap();
-            self.emit_block(block);
+            self.emit_block(index, block);
         }
         writeln!(self.out, ".L{name}.epilogue:").unwrap();
         self.emit_epilogue();
@@ -99,11 +99,12 @@ impl FunctionCodegen<'_> {
         writeln!(self.out, "ret").unwrap();
     }
 
-    fn emit_block(&mut self, block: &BasicBlock) {
+    fn emit_block(&mut self, index: usize, block: &BasicBlock) {
         for &id in &block.instructions {
             self.emit_instruction(id);
         }
         self.emit_terminator(
+            index,
             block
                 .terminator
                 .as_ref()
@@ -262,7 +263,7 @@ impl FunctionCodegen<'_> {
         }
     }
 
-    fn emit_terminator(&mut self, term: &Terminator) {
+    fn emit_terminator(&mut self, index: usize, term: &Terminator) {
         let name = &self.function.name;
         match *term {
             Terminator::Br(block) => {
@@ -277,7 +278,10 @@ impl FunctionCodegen<'_> {
                 self.load_operand(condition, T0, T6);
                 let then_block = u32::from(then_block);
                 let else_block = u32::from(else_block);
-                writeln!(self.out, "\tbne {T0}, {Zero}, .L{name}.bb{then_block}").unwrap();
+                // Jump to each target with the wider range of j.
+                writeln!(self.out, "\tbeq {T0}, {Zero}, .L{name}.bb{index}.else").unwrap();
+                writeln!(self.out, "\tj .L{name}.bb{then_block}").unwrap();
+                writeln!(self.out, ".L{name}.bb{index}.else:").unwrap();
                 writeln!(self.out, "\tj .L{name}.bb{else_block}").unwrap();
             }
             Terminator::Ret(value) => {
