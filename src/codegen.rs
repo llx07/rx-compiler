@@ -5,7 +5,9 @@ pub mod stack;
 use std::fmt::Write;
 
 use crate::codegen::asm::emit_mem;
-use crate::ir::{BasicBlock, Function, InstId, InstructionKind, IrTy, Module, Operand, Terminator};
+use crate::ir::{
+    BasicBlock, BinaryOp, Function, InstId, InstructionKind, IrTy, Module, Operand, Terminator,
+};
 
 use self::asm::emit_addi;
 use self::register::Register::{self, A0, A1, A2, A3, A4, A5, A6, A7, Ra, Sp, T0, T1, T6, Zero};
@@ -143,7 +145,32 @@ impl FunctionCodegen<'_> {
                 self.load_operand(*value, T1, T6);
                 emit_mem(self.out, op, T1, T0, 0, T6);
             }
-            InstructionKind::Binary { .. } => todo!(),
+            InstructionKind::Binary { op, lhs, rhs } => {
+                match (inst.result_ty(), op) {
+                    (Some(IrTy::I32), _) => {}
+                    (Some(IrTy::I1), BinaryOp::And | BinaryOp::Or | BinaryOp::Xor) => {}
+                    (ty, _) => unimplemented!("binary operation {op:?} with result type {ty:?}"),
+                }
+                let mnemonic = match op {
+                    BinaryOp::Add => "add",
+                    BinaryOp::Sub => "sub",
+                    BinaryOp::Mul => "mul",
+                    BinaryOp::SDiv => "div",
+                    BinaryOp::UDiv => "divu",
+                    BinaryOp::SRem => "rem",
+                    BinaryOp::URem => "remu",
+                    BinaryOp::And => "and",
+                    BinaryOp::Or => "or",
+                    BinaryOp::Xor => "xor",
+                    BinaryOp::Shl => "sll",
+                    BinaryOp::AShr => "sra",
+                    BinaryOp::LShr => "srl",
+                };
+                self.load_operand(*lhs, T0, T6);
+                self.load_operand(*rhs, T1, T6);
+                writeln!(self.out, "\t{mnemonic} {T0}, {T0}, {T1}").unwrap();
+                self.store_result(id, T0, T6);
+            }
             InstructionKind::ICmp { .. } => todo!(),
             InstructionKind::ZExt { value, .. } => {
                 self.load_operand(*value, T0, T6);
