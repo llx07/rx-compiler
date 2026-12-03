@@ -1,11 +1,14 @@
+mod asm;
 pub mod register;
 pub mod stack;
 
 use std::fmt::Write;
 
-use crate::ir::{BasicBlock, Function, InstId, Module, Operand, Terminator};
+use crate::codegen::asm::emit_mem;
+use crate::ir::{BasicBlock, Function, InstId, IrTy, Module, Operand, Terminator};
 
-use self::register::Register;
+use self::asm::emit_addi;
+use self::register::Register::{self, A0, A1, A2, A3, A4, A5, A6, A7, Ra, Sp, T0, T1};
 use self::stack::{StackLayout, StackSlot};
 
 pub fn emit_module(module: &Module) -> String {
@@ -14,11 +17,13 @@ pub fn emit_module(module: &Module) -> String {
         let Some(stack) = StackLayout::new(module, function) else {
             continue;
         };
+        let frame_size = stack.size.next_multiple_of(16);
         FunctionCodegen {
             out: &mut out,
             module,
             function,
             stack,
+            frame_size,
         }
         .emit_function();
     }
@@ -30,6 +35,7 @@ struct FunctionCodegen<'a> {
     module: &'a Module,
     function: &'a Function,
     stack: StackLayout,
+    frame_size: u32,
 }
 
 impl FunctionCodegen<'_> {
@@ -42,7 +48,7 @@ impl FunctionCodegen<'_> {
             .expect("function must have a body");
 
         if name == "main" {
-            writeln!(self.out, " {name}").unwrap();
+            writeln!(self.out, ".globl {name}").unwrap();
         }
 
         writeln!(self.out, "{name}:").unwrap();
@@ -52,16 +58,43 @@ impl FunctionCodegen<'_> {
             writeln!(self.out, ".L{name}.bb{index}:").unwrap();
             self.emit_block(block);
         }
+        writeln!(self.out, ".L{name}.epilogue:").unwrap();
         self.emit_epilogue();
         writeln!(self.out).unwrap();
     }
 
     fn emit_prologue(&mut self) {
-        todo!()
+        const ARGUMENT_REGISTERS: [Register; 8] = [A0, A1, A2, A3, A4, A5, A6, A7];
+
+        emit_addi(self.out, Sp, Sp, -(self.frame_size as i32), T0);
+        emit_mem(self.out, asm::MemoryOp::Sw, Ra, Sp, 0, T0);
+
+        for (index, ty) in self.function.signature.params.iter().enumerate() {
+            let op = match ty {
+                IrTy::I1 | IrTy::I8 => asm::MemoryOp::Sb,
+                IrTy::I32 | IrTy::Ptr => asm::MemoryOp::Sw,
+                IrTy::Void => unreachable!("zero-sized parameter"),
+                IrTy::Array { .. } | IrTy::Struct(_) => todo!("aggregate parameters"),
+            };
+
+            let src = if let Some(&reg) = ARGUMENT_REGISTERS.get(index) {
+                reg
+            } else {
+                let offset = self.frame_size + (index - ARGUMENT_REGISTERS.len()) as u32 * 4;
+                emit_mem(self.out, asm::MemoryOp::Lw, T0, Sp, offset as i32, T1);
+                T0
+            };
+
+            let slot = self.stack.parameter(index as u32);
+            emit_mem(self.out, op, src, Sp, slot.offset as i32, T1);
+        }
     }
 
     fn emit_epilogue(&mut self) {
-        todo!()
+        emit_mem(self.out, asm::MemoryOp::Lw, Ra, Sp, 0, T0);
+        emit_addi(self.out, Sp, Sp, self.frame_size as i32, T0);
+
+        writeln!(self.out, "ret").unwrap();
     }
 
     fn emit_block(&mut self, _block: &BasicBlock) {

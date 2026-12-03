@@ -16,7 +16,7 @@ pub struct StackLayout {
 impl StackLayout {
     pub fn new(module: &Module, function: &Function) -> Option<Self> {
         let body = function.body.as_ref()?;
-        let mut size = 0u32;
+        let mut size = 4u32; // HACK: start from 4 for saving ra
         let mut allocate = |ty| {
             let offset = size.next_multiple_of(module.align_of(ty));
             let slot = StackSlot {
