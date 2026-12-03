@@ -119,73 +119,91 @@ impl FunctionCodegen<'_> {
             .expect("function must have a body");
         let inst = &body.instructions[u32::from(id) as usize];
         match &inst.kind {
-            InstructionKind::Alloca { .. } => {} // already saved in stack
-            InstructionKind::Load { ty, ptr } => {
-                let op = match ty {
-                    IrTy::I1 => asm::MemoryOp::Lbu,
-                    IrTy::I32 | IrTy::Ptr => asm::MemoryOp::Lw,
-                    IrTy::Void => unreachable!("zero-sized load"),
-                    IrTy::Array { .. } | IrTy::Struct(_) => {
-                        unimplemented!("aggregate value is not supported")
-                    }
-                };
-                self.load_operand(*ptr, T0, T6);
-                emit_mem(self.out, op, T0, T0, 0, T6);
-                self.store_result(id, T0, T6);
-            }
-            InstructionKind::Store { ty, value, ptr } => {
-                let op = match ty {
-                    IrTy::I1 => asm::MemoryOp::Sb,
-                    IrTy::I32 | IrTy::Ptr => asm::MemoryOp::Sw,
-                    IrTy::Void => unreachable!("zero-sized store"),
-                    IrTy::Array { .. } | IrTy::Struct(_) => {
-                        unimplemented!("aggregate value is not supported")
-                    }
-                };
-                self.load_operand(*ptr, T0, T6);
-                self.load_operand(*value, T1, T6);
-                emit_mem(self.out, op, T1, T0, 0, T6);
-            }
+            InstructionKind::Alloca { .. } => self.emit_alloca(),
+            InstructionKind::Load { ty, ptr } => self.emit_load(id, ty, *ptr),
+            InstructionKind::Store { ty, value, ptr } => self.emit_store(ty, *value, *ptr),
+            InstructionKind::GetElementPtr { .. } => self.emit_get_element_ptr(),
             InstructionKind::Binary { op, lhs, rhs } => {
-                match (inst.result_ty(), op) {
-                    (Some(IrTy::I32), _) => {}
-                    (Some(IrTy::I1), BinaryOp::And | BinaryOp::Or | BinaryOp::Xor) => {}
-                    (ty, _) => unimplemented!("binary operation {op:?} with result type {ty:?}"),
-                }
-                let mnemonic = match op {
-                    BinaryOp::Add => "add",
-                    BinaryOp::Sub => "sub",
-                    BinaryOp::Mul => "mul",
-                    BinaryOp::SDiv => "div",
-                    BinaryOp::UDiv => "divu",
-                    BinaryOp::SRem => "rem",
-                    BinaryOp::URem => "remu",
-                    BinaryOp::And => "and",
-                    BinaryOp::Or => "or",
-                    BinaryOp::Xor => "xor",
-                    BinaryOp::Shl => "sll",
-                    BinaryOp::AShr => "sra",
-                    BinaryOp::LShr => "srl",
-                };
-                self.load_operand(*lhs, T0, T6);
-                self.load_operand(*rhs, T1, T6);
-                writeln!(self.out, "\t{mnemonic} {T0}, {T0}, {T1}").unwrap();
-                self.store_result(id, T0, T6);
+                self.emit_binary(id, inst.result_ty(), *op, *lhs, *rhs)
             }
             InstructionKind::ICmp {
                 predicate,
                 lhs,
                 rhs,
             } => self.emit_icmp(id, *predicate, *lhs, *rhs),
-            InstructionKind::ZExt { value, .. } => {
-                self.load_operand(*value, T0, T6);
-                self.store_result(id, T0, T6);
-            }
-            InstructionKind::Call { .. } => todo!(),
-            InstructionKind::GetElementPtr { .. } => {
+            InstructionKind::ZExt { value, .. } => self.emit_zext(id, *value),
+            InstructionKind::Call { .. } => self.emit_call(),
+        }
+    }
+
+    fn emit_alloca(&mut self) {
+        // StackLayout already reserves the slot.
+    }
+
+    fn emit_load(&mut self, id: InstId, ty: &IrTy, ptr: Operand) {
+        let op = match ty {
+            IrTy::I1 => asm::MemoryOp::Lbu,
+            IrTy::I32 | IrTy::Ptr => asm::MemoryOp::Lw,
+            IrTy::Void => unreachable!("zero-sized load"),
+            IrTy::Array { .. } | IrTy::Struct(_) => {
                 unimplemented!("aggregate value is not supported")
             }
+        };
+        self.load_operand(ptr, T0, T6);
+        emit_mem(self.out, op, T0, T0, 0, T6);
+        self.store_result(id, T0, T6);
+    }
+
+    fn emit_store(&mut self, ty: &IrTy, value: Operand, ptr: Operand) {
+        let op = match ty {
+            IrTy::I1 => asm::MemoryOp::Sb,
+            IrTy::I32 | IrTy::Ptr => asm::MemoryOp::Sw,
+            IrTy::Void => unreachable!("zero-sized store"),
+            IrTy::Array { .. } | IrTy::Struct(_) => {
+                unimplemented!("aggregate value is not supported")
+            }
+        };
+        self.load_operand(ptr, T0, T6);
+        self.load_operand(value, T1, T6);
+        emit_mem(self.out, op, T1, T0, 0, T6);
+    }
+
+    fn emit_get_element_ptr(&mut self) {
+        unimplemented!("aggregate value is not supported")
+    }
+
+    fn emit_binary(
+        &mut self,
+        id: InstId,
+        ty: Option<&IrTy>,
+        op: BinaryOp,
+        lhs: Operand,
+        rhs: Operand,
+    ) {
+        match (ty, op) {
+            (Some(IrTy::I32), _) => {}
+            (Some(IrTy::I1), BinaryOp::And | BinaryOp::Or | BinaryOp::Xor) => {}
+            (ty, _) => unimplemented!("binary operation {op:?} with result type {ty:?}"),
         }
+        let mnemonic = match op {
+            BinaryOp::Add => "add",
+            BinaryOp::Sub => "sub",
+            BinaryOp::Mul => "mul",
+            BinaryOp::SDiv => "div",
+            BinaryOp::UDiv => "divu",
+            BinaryOp::SRem => "rem",
+            BinaryOp::URem => "remu",
+            BinaryOp::And => "and",
+            BinaryOp::Or => "or",
+            BinaryOp::Xor => "xor",
+            BinaryOp::Shl => "sll",
+            BinaryOp::AShr => "sra",
+            BinaryOp::LShr => "srl",
+        };
+        self.load_operand(lhs, T0, T6);
+        self.load_operand(rhs, T1, T6);
+        writeln!(self.out, "\t{mnemonic} {T0}, {T0}, {T1}").unwrap();
+        self.store_result(id, T0, T6);
     }
 
     fn emit_icmp(&mut self, id: InstId, predicate: IntPredicate, lhs: Operand, rhs: Operand) {
@@ -217,6 +235,15 @@ impl FunctionCodegen<'_> {
             _ => {}
         }
         self.store_result(id, T0, T6);
+    }
+
+    fn emit_zext(&mut self, id: InstId, value: Operand) {
+        self.load_operand(value, T0, T6);
+        self.store_result(id, T0, T6);
+    }
+
+    fn emit_call(&mut self) {
+        todo!()
     }
 
     fn emit_terminator(&mut self, term: &Terminator) {
