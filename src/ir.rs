@@ -19,6 +19,12 @@ pub struct BlockId(u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct InstId(u32);
 
+impl From<InstId> for u32 {
+    fn from(id: InstId) -> Self {
+        id.0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IrTy {
     Void,

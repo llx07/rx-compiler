@@ -1,3 +1,4 @@
+mod codegen;
 mod diagnostic;
 mod frontend;
 mod generated;
