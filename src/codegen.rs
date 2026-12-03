@@ -6,7 +6,8 @@ use std::fmt::Write;
 
 use crate::codegen::asm::emit_mem;
 use crate::ir::{
-    BasicBlock, BinaryOp, Function, InstId, InstructionKind, IrTy, Module, Operand, Terminator,
+    BasicBlock, BinaryOp, Function, InstId, InstructionKind, IntPredicate, IrTy, Module, Operand,
+    Terminator,
 };
 
 use self::asm::emit_addi;
@@ -171,7 +172,11 @@ impl FunctionCodegen<'_> {
                 writeln!(self.out, "\t{mnemonic} {T0}, {T0}, {T1}").unwrap();
                 self.store_result(id, T0, T6);
             }
-            InstructionKind::ICmp { .. } => todo!(),
+            InstructionKind::ICmp {
+                predicate,
+                lhs,
+                rhs,
+            } => self.emit_icmp(id, *predicate, *lhs, *rhs),
             InstructionKind::ZExt { value, .. } => {
                 self.load_operand(*value, T0, T6);
                 self.store_result(id, T0, T6);
@@ -181,6 +186,37 @@ impl FunctionCodegen<'_> {
                 unimplemented!("aggregate value is not supported")
             }
         }
+    }
+
+    fn emit_icmp(&mut self, id: InstId, predicate: IntPredicate, lhs: Operand, rhs: Operand) {
+        use IntPredicate::*;
+
+        let ty = lhs.ty(self.function);
+        match (ty, predicate) {
+            (IrTy::I32, _) | (IrTy::I1, Eq | Ne | Ult | Ule | Ugt | Uge) => {}
+            _ => unimplemented!("comparison {predicate:?} for {ty:?}"),
+        }
+
+        self.load_operand(lhs, T0, T6);
+        self.load_operand(rhs, T1, T6);
+
+        let (mnemonic, left, right) = match predicate {
+            Eq | Ne => ("xor", T0, T1),
+            Slt | Sge => ("slt", T0, T1),
+            Sle | Sgt => ("slt", T1, T0),
+            Ult | Uge => ("sltu", T0, T1),
+            Ule | Ugt => ("sltu", T1, T0),
+        };
+        writeln!(self.out, "\t{mnemonic} {T0}, {left}, {right}").unwrap();
+
+        match predicate {
+            Eq => writeln!(self.out, "\tseqz {T0}, {T0}").unwrap(),
+            // For i1, xor already produces the boolean result.
+            Ne if *ty == IrTy::I32 => writeln!(self.out, "\tsnez {T0}, {T0}").unwrap(),
+            Sle | Sge | Ule | Uge => writeln!(self.out, "\txori {T0}, {T0}, 1").unwrap(),
+            _ => {}
+        }
+        self.store_result(id, T0, T6);
     }
 
     fn emit_terminator(&mut self, term: &Terminator) {
