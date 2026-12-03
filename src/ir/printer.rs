@@ -9,7 +9,6 @@ fn format_ty(ty: &IrTy) -> String {
     match ty {
         IrTy::Void => "void".into(),
         IrTy::I1 => "i1".into(),
-        IrTy::I8 => "i8".into(),
         IrTy::I32 => "i32".into(),
         IrTy::Ptr => "ptr".into(),
         IrTy::Array { element, len } => format!("[{len} x {}]", format_ty(element)),
@@ -37,7 +36,6 @@ fn format_operand(operand: Operand) -> String {
         Operand::Instruction(id) => format!("%v{}", id.0),
         Operand::Constant(constant) => match constant {
             Constant::I1(value) => value.to_string(),
-            Constant::I8(value) => value.to_string(),
             Constant::I32(value) => value.to_string(),
         },
     }

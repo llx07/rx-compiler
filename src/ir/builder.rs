@@ -1,9 +1,8 @@
 use crate::ir::BasicBlock;
 
 use super::{
-    BinaryOp, BlockId, Constant, Function, FunctionBody, FunctionId, InstId, Instruction,
-    InstructionKind, IntPredicate, IrTy, Module, Operand, Signature, StructDef, StructId,
-    Terminator,
+    BinaryOp, BlockId, Function, FunctionBody, FunctionId, InstId, Instruction, InstructionKind,
+    IntPredicate, IrTy, Module, Operand, Signature, StructDef, StructId, Terminator,
 };
 
 pub struct Builder {
@@ -173,7 +172,6 @@ impl Builder {
             &self.module.functions[self.current_function.expect("no function selected").0 as usize];
         let mask = match value.ty(function) {
             IrTy::I1 => Operand::const_i1(true),
-            IrTy::I8 => Operand::Constant(Constant::I8(u8::MAX)),
             IrTy::I32 => Operand::const_i32(u32::MAX),
             _ => unreachable!("not requires an integer operand"),
         };

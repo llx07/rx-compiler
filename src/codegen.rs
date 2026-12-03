@@ -71,7 +71,7 @@ impl FunctionCodegen<'_> {
 
         for (index, ty) in self.function.signature.params.iter().enumerate() {
             match ty {
-                IrTy::I1 | IrTy::I8 | IrTy::I32 | IrTy::Ptr => {}
+                IrTy::I1 | IrTy::I32 | IrTy::Ptr => {}
                 IrTy::Void => unreachable!("zero-sized parameter"),
                 IrTy::Array { .. } | IrTy::Struct(_) => todo!("aggregate parameters"),
             }
@@ -119,7 +119,7 @@ impl FunctionCodegen<'_> {
             InstructionKind::Alloca { .. } => {} // already saved in stack
             InstructionKind::Load { ty, ptr } => {
                 let op = match ty {
-                    IrTy::I1 | IrTy::I8 => asm::MemoryOp::Lbu,
+                    IrTy::I1 => asm::MemoryOp::Lbu,
                     IrTy::I32 | IrTy::Ptr => asm::MemoryOp::Lw,
                     IrTy::Void => unreachable!("zero-sized load"),
                     IrTy::Array { .. } | IrTy::Struct(_) => {
@@ -132,7 +132,7 @@ impl FunctionCodegen<'_> {
             }
             InstructionKind::Store { ty, value, ptr } => {
                 let op = match ty {
-                    IrTy::I1 | IrTy::I8 => asm::MemoryOp::Sb,
+                    IrTy::I1 => asm::MemoryOp::Sb,
                     IrTy::I32 | IrTy::Ptr => asm::MemoryOp::Sw,
                     IrTy::Void => unreachable!("zero-sized store"),
                     IrTy::Array { .. } | IrTy::Struct(_) => {
@@ -190,7 +190,6 @@ impl FunctionCodegen<'_> {
 
                 let value = match constant {
                     Constant::I1(value) => u32::from(value),
-                    Constant::I8(value) => u32::from(value),
                     Constant::I32(value) => value,
                 };
                 writeln!(self.out, "\tli {dst}, {value}").unwrap();

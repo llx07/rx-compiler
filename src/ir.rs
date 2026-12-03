@@ -35,7 +35,6 @@ impl From<InstId> for u32 {
 pub enum IrTy {
     Void,
     I1,
-    I8,
     I32,
     Ptr,
     Array { element: Box<IrTy>, len: u32 },
@@ -59,7 +58,7 @@ impl Module {
     pub fn size_of(&self, ty: &IrTy) -> u32 {
         match ty {
             IrTy::Void => 0,
-            IrTy::I1 | IrTy::I8 => 1,
+            IrTy::I1 => 1,
             IrTy::I32 | IrTy::Ptr => 4,
             IrTy::Array { element, len } => self.size_of(element) * len,
             IrTy::Struct(id) => {
@@ -82,7 +81,7 @@ impl Module {
     /// Returns the natural storage alignment in bytes for RV32.
     pub fn align_of(&self, ty: &IrTy) -> u32 {
         match ty {
-            IrTy::Void | IrTy::I1 | IrTy::I8 => 1,
+            IrTy::Void | IrTy::I1 => 1,
             IrTy::I32 | IrTy::Ptr => 4,
             IrTy::Array { element, .. } => self.align_of(element),
             IrTy::Struct(id) => self.structs[u32::from(*id) as usize]
@@ -126,7 +125,6 @@ pub struct BasicBlock {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Constant {
     I1(bool),
-    I8(u8),
     I32(u32),
 }
 
@@ -134,7 +132,6 @@ impl Constant {
     pub fn ty(&self) -> &'static IrTy {
         match self {
             Self::I1(_) => &IrTy::I1,
-            Self::I8(_) => &IrTy::I8,
             Self::I32(_) => &IrTy::I32,
         }
     }
