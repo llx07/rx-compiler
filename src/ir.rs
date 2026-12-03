@@ -16,6 +16,12 @@ pub struct FunctionId(u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BlockId(u32);
 
+impl From<BlockId> for u32 {
+    fn from(id: BlockId) -> Self {
+        id.0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct InstId(u32);
 

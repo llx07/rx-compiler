@@ -8,7 +8,7 @@ use crate::codegen::asm::emit_mem;
 use crate::ir::{BasicBlock, Function, InstId, IrTy, Module, Operand, Terminator};
 
 use self::asm::emit_addi;
-use self::register::Register::{self, A0, A1, A2, A3, A4, A5, A6, A7, Ra, Sp, T0, T1};
+use self::register::Register::{self, A0, A1, A2, A3, A4, A5, A6, A7, Ra, Sp, T0, T1, Zero};
 use self::stack::{StackLayout, StackSlot};
 
 pub fn emit_module(module: &Module) -> String {
@@ -97,16 +97,47 @@ impl FunctionCodegen<'_> {
         writeln!(self.out, "ret").unwrap();
     }
 
-    fn emit_block(&mut self, _block: &BasicBlock) {
-        todo!()
+    fn emit_block(&mut self, block: &BasicBlock) {
+        for &id in &block.instructions {
+            self.emit_instruction(id);
+        }
+        self.emit_terminator(
+            block
+                .terminator
+                .as_ref()
+                .expect("block must have a terminator"),
+        );
     }
 
     fn emit_instruction(&mut self, _id: InstId) {
         todo!()
     }
 
-    fn emit_terminator(&mut self, _term: &Terminator) {
-        todo!()
+    fn emit_terminator(&mut self, term: &Terminator) {
+        let name = &self.function.name;
+        match *term {
+            Terminator::Br(block) => {
+                let block = u32::from(block);
+                writeln!(self.out, "\tj .L{name}.bb{block}").unwrap();
+            }
+            Terminator::CondBr {
+                condition,
+                then_block,
+                else_block,
+            } => {
+                self.load_operand(condition, T0);
+                let then_block = u32::from(then_block);
+                let else_block = u32::from(else_block);
+                writeln!(self.out, "\tbne {T0}, {Zero}, .L{name}.bb{then_block}").unwrap();
+                writeln!(self.out, "\tj .L{name}.bb{else_block}").unwrap();
+            }
+            Terminator::Ret(value) => {
+                if value != Operand::Void {
+                    self.load_operand(value, A0);
+                }
+                writeln!(self.out, "\tj .L{name}.epilogue").unwrap();
+            }
+        }
     }
 
     fn load_operand(&mut self, _operand: Operand, _dst: Register) {
