@@ -6,8 +6,8 @@ use std::fmt::Write;
 
 use crate::codegen::asm::emit_mem;
 use crate::ir::{
-    BasicBlock, BinaryOp, Function, InstId, InstructionKind, IntPredicate, IrTy, Module, Operand,
-    Terminator,
+    BasicBlock, BinaryOp, Function, FunctionId, InstId, InstructionKind, IntPredicate, IrTy,
+    Module, Operand, Terminator,
 };
 
 use self::asm::emit_addi;
@@ -132,7 +132,7 @@ impl FunctionCodegen<'_> {
                 rhs,
             } => self.emit_icmp(id, *predicate, *lhs, *rhs),
             InstructionKind::ZExt { value, .. } => self.emit_zext(id, *value),
-            InstructionKind::Call { .. } => self.emit_call(),
+            InstructionKind::Call { function, args } => self.emit_call(id, *function, args),
         }
     }
 
@@ -242,8 +242,24 @@ impl FunctionCodegen<'_> {
         self.store_result(id, T0, T6);
     }
 
-    fn emit_call(&mut self) {
-        todo!()
+    fn emit_call(&mut self, id: InstId, function: FunctionId, args: &[Operand]) {
+        for (index, &arg) in args.iter().enumerate() {
+            if let Some(&reg) = ARGUMENT_REGISTERS.get(index) {
+                self.load_operand(arg, reg, T6);
+            } else {
+                let offset = (index - ARGUMENT_REGISTERS.len()) as i32 * 4;
+                self.load_operand(arg, T0, T6);
+                emit_mem(self.out, asm::MemoryOp::Sw, T0, Sp, offset, T6);
+            }
+        }
+
+        let callee = &self.module.functions[u32::from(function) as usize];
+        writeln!(self.out, "\tcall {}", callee.name).unwrap();
+        match callee.signature.result {
+            IrTy::Void => {}
+            IrTy::I1 | IrTy::I32 | IrTy::Ptr => self.store_result(id, A0, T6),
+            IrTy::Array { .. } | IrTy::Struct(_) => todo!("aggregate return values"),
+        }
     }
 
     fn emit_terminator(&mut self, term: &Terminator) {
