@@ -5,10 +5,10 @@ pub mod stack;
 use std::fmt::Write;
 
 use crate::codegen::asm::emit_mem;
-use crate::ir::{BasicBlock, Function, InstId, IrTy, Module, Operand, Terminator};
+use crate::ir::{BasicBlock, Function, InstId, InstructionKind, IrTy, Module, Operand, Terminator};
 
 use self::asm::emit_addi;
-use self::register::Register::{self, A0, A1, A2, A3, A4, A5, A6, A7, Ra, Sp, T0, T1, Zero};
+use self::register::Register::{self, A0, A1, A2, A3, A4, A5, A6, A7, Ra, Sp, T0, T6, Zero};
 use self::stack::{StackLayout, StackSlot};
 
 pub fn emit_module(module: &Module) -> String {
@@ -66,33 +66,32 @@ impl FunctionCodegen<'_> {
     fn emit_prologue(&mut self) {
         const ARGUMENT_REGISTERS: [Register; 8] = [A0, A1, A2, A3, A4, A5, A6, A7];
 
-        emit_addi(self.out, Sp, Sp, -(self.frame_size as i32), T0);
-        emit_mem(self.out, asm::MemoryOp::Sw, Ra, Sp, 0, T0);
+        emit_addi(self.out, Sp, Sp, -(self.frame_size as i32), T6);
+        emit_mem(self.out, asm::MemoryOp::Sw, Ra, Sp, 0, T6);
 
         for (index, ty) in self.function.signature.params.iter().enumerate() {
-            let op = match ty {
-                IrTy::I1 | IrTy::I8 => asm::MemoryOp::Sb,
-                IrTy::I32 | IrTy::Ptr => asm::MemoryOp::Sw,
+            match ty {
+                IrTy::I1 | IrTy::I8 | IrTy::I32 | IrTy::Ptr => {}
                 IrTy::Void => unreachable!("zero-sized parameter"),
                 IrTy::Array { .. } | IrTy::Struct(_) => todo!("aggregate parameters"),
-            };
+            }
 
             let src = if let Some(&reg) = ARGUMENT_REGISTERS.get(index) {
                 reg
             } else {
                 let offset = self.frame_size + (index - ARGUMENT_REGISTERS.len()) as u32 * 4;
-                emit_mem(self.out, asm::MemoryOp::Lw, T0, Sp, offset as i32, T1);
+                emit_mem(self.out, asm::MemoryOp::Lw, T0, Sp, offset as i32, T6);
                 T0
             };
 
             let slot = self.stack.parameter(index as u32);
-            emit_mem(self.out, op, src, Sp, slot.offset as i32, T1);
+            self.store_slot(slot, src, T6);
         }
     }
 
     fn emit_epilogue(&mut self) {
-        emit_mem(self.out, asm::MemoryOp::Lw, Ra, Sp, 0, T0);
-        emit_addi(self.out, Sp, Sp, self.frame_size as i32, T0);
+        emit_mem(self.out, asm::MemoryOp::Lw, Ra, Sp, 0, T6);
+        emit_addi(self.out, Sp, Sp, self.frame_size as i32, T6);
 
         writeln!(self.out, "ret").unwrap();
     }
@@ -109,8 +108,37 @@ impl FunctionCodegen<'_> {
         );
     }
 
-    fn emit_instruction(&mut self, _id: InstId) {
-        todo!()
+    fn emit_instruction(&mut self, id: InstId) {
+        let body = self
+            .function
+            .body
+            .as_ref()
+            .expect("function must have a body");
+        let inst = &body.instructions[u32::from(id) as usize];
+        match &inst.kind {
+            InstructionKind::Alloca { .. } => {} // already saved in stack
+            InstructionKind::Load { ty, ptr } => {
+                let op = match ty {
+                    IrTy::I1 | IrTy::I8 => asm::MemoryOp::Lbu,
+                    IrTy::I32 | IrTy::Ptr => asm::MemoryOp::Lw,
+                    IrTy::Void => unreachable!("zero-sized load"),
+                    IrTy::Array { .. } | IrTy::Struct(_) => {
+                        unimplemented!("aggregate value is not supported")
+                    }
+                };
+                self.load_operand(*ptr, T0, T6);
+                emit_mem(self.out, op, T0, T0, 0, T6);
+                self.store_result(id, T0, T6);
+            }
+            InstructionKind::Store { .. } => todo!(),
+            InstructionKind::Binary { .. } => todo!(),
+            InstructionKind::ICmp { .. } => todo!(),
+            InstructionKind::ZExt { .. } => todo!(),
+            InstructionKind::Call { .. } => todo!(),
+            InstructionKind::GetElementPtr { .. } => {
+                unimplemented!("aggregate value is not supported")
+            }
+        }
     }
 
     fn emit_terminator(&mut self, term: &Terminator) {
@@ -125,7 +153,7 @@ impl FunctionCodegen<'_> {
                 then_block,
                 else_block,
             } => {
-                self.load_operand(condition, T0);
+                self.load_operand(condition, T0, T6);
                 let then_block = u32::from(then_block);
                 let else_block = u32::from(else_block);
                 writeln!(self.out, "\tbne {T0}, {Zero}, .L{name}.bb{then_block}").unwrap();
@@ -133,30 +161,76 @@ impl FunctionCodegen<'_> {
             }
             Terminator::Ret(value) => {
                 if value != Operand::Void {
-                    self.load_operand(value, A0);
+                    self.load_operand(value, A0, T6);
                 }
                 writeln!(self.out, "\tj .L{name}.epilogue").unwrap();
             }
         }
     }
 
-    fn load_operand(&mut self, _operand: Operand, _dst: Register) {
-        todo!()
+    fn load_operand(&mut self, operand: Operand, dst: Register, scratch: Register) {
+        match operand {
+            Operand::Constant(constant) => {
+                use crate::ir::Constant;
+
+                let value = match constant {
+                    Constant::I1(value) => u32::from(value),
+                    Constant::I8(value) => u32::from(value),
+                    Constant::I32(value) => value,
+                };
+                writeln!(self.out, "\tli {dst}, {value}").unwrap();
+            }
+            Operand::Parameter(idx) => self.load_slot(self.stack.parameter(idx), dst, scratch),
+            Operand::Instruction(inst_id) => {
+                let body = self
+                    .function
+                    .body
+                    .as_ref()
+                    .expect("function must have a body");
+                let inst = &body.instructions[u32::from(inst_id) as usize];
+                let slot = self
+                    .stack
+                    .instruction(inst_id)
+                    .expect("load_operand should be use with an instruction with result");
+                if matches!(inst.kind, InstructionKind::Alloca { .. }) {
+                    self.load_slot_address(slot, dst, scratch);
+                } else {
+                    self.load_slot(slot, dst, scratch);
+                }
+            }
+            Operand::Void => panic!("operand must not be void"),
+        }
     }
 
-    fn store_result(&mut self, _id: InstId, _src: Register) {
-        todo!()
+    fn store_result(&mut self, id: InstId, src: Register, scratch: Register) {
+        self.store_slot(
+            self.stack
+                .instruction(id)
+                .expect("store_result should be use with an instruction with result"),
+            src,
+            scratch,
+        );
     }
 
-    fn load_slot(&mut self, _slot: StackSlot, _dst: Register) {
-        todo!()
+    fn load_slot(&mut self, slot: StackSlot, dst: Register, scratch: Register) {
+        let op = match slot.size {
+            1 => asm::MemoryOp::Lbu,
+            4 => asm::MemoryOp::Lw,
+            _ => unreachable!("unsupported scalar slot size: {}", slot.size),
+        };
+        emit_mem(self.out, op, dst, Sp, slot.offset as i32, scratch);
     }
 
-    fn store_slot(&mut self, _slot: StackSlot, _src: Register) {
-        todo!()
+    fn store_slot(&mut self, slot: StackSlot, src: Register, scratch: Register) {
+        let op = match slot.size {
+            1 => asm::MemoryOp::Sb,
+            4 => asm::MemoryOp::Sw,
+            _ => unreachable!("unsupported scalar slot size: {}", slot.size),
+        };
+        emit_mem(self.out, op, src, Sp, slot.offset as i32, scratch);
     }
 
-    fn load_slot_address(&mut self, _slot: StackSlot, _dst: Register) {
-        todo!()
+    fn load_slot_address(&mut self, slot: StackSlot, dst: Register, scratch: Register) {
+        emit_addi(self.out, dst, Sp, slot.offset as i32, scratch);
     }
 }
