@@ -36,47 +36,6 @@ impl IrLowerer<'_> {
         encoded
     }
 
-    /// Returns the storage size in bytes for RV32, including aggregate padding.
-    pub(super) fn size_of(&self, ty: &IrTy) -> u32 {
-        match ty {
-            IrTy::Void => 0,
-            IrTy::I1 | IrTy::I8 => 1,
-            IrTy::I32 | IrTy::Ptr => 4,
-            IrTy::Array { element, len } => self.size_of(element) * len,
-            IrTy::Struct(id) => {
-                let fields = self.builder.module.structs[u32::from(*id) as usize]
-                    .fields
-                    .as_ref()
-                    .expect("struct must be defined before computing its layout");
-                let mut size = 0u32;
-                let mut align = 1;
-                for field in fields {
-                    let field_align = self.align_of(field);
-                    size = size.next_multiple_of(field_align) + self.size_of(field);
-                    align = align.max(field_align);
-                }
-                size.next_multiple_of(align)
-            }
-        }
-    }
-
-    /// Returns the natural storage alignment in bytes for RV32.
-    pub(super) fn align_of(&self, ty: &IrTy) -> u32 {
-        match ty {
-            IrTy::Void | IrTy::I1 | IrTy::I8 => 1,
-            IrTy::I32 | IrTy::Ptr => 4,
-            IrTy::Array { element, .. } => self.align_of(element),
-            IrTy::Struct(id) => self.builder.module.structs[u32::from(*id) as usize]
-                .fields
-                .as_ref()
-                .expect("struct must be defined before computing its layout")
-                .iter()
-                .map(|field| self.align_of(field))
-                .max()
-                .unwrap_or(1),
-        }
-    }
-
     pub(super) fn lower_ty(&self, ty: Ty) -> IrTy {
         match ty {
             Ty::Vec(_) => IrTy::Struct(self.vec_struct.expect("Vec must be declared")),

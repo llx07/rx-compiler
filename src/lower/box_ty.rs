@@ -9,8 +9,8 @@ impl IrLowerer<'_> {
         let ptr = self.builder.call(
             self.runtime_functions[&RuntimeFunction::Alloc],
             vec![
-                Operand::const_i32(self.size_of(&ir_ty)),
-                Operand::const_i32(self.align_of(&ir_ty)),
+                Operand::const_i32(self.builder.module.size_of(&ir_ty)),
+                Operand::const_i32(self.builder.module.align_of(&ir_ty)),
             ],
         );
         self.builder.store(value, ptr);
