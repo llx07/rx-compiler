@@ -47,6 +47,12 @@ pub enum IrTy {
     Struct(StructId),
 }
 
+impl IrTy {
+    pub fn is_aggregate(&self) -> bool {
+        matches!(self, Self::Array { .. } | Self::Struct(_))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Signature {
     pub params: Vec<IrTy>,
@@ -60,6 +66,20 @@ pub struct Module {
 }
 
 impl Module {
+    /// Returns the field's byte offset from the start of the struct.
+    pub fn field_offset(&self, id: StructId, field_index: u32) -> u32 {
+        let fields = self.structs[u32::from(id) as usize]
+            .fields
+            .as_ref()
+            .expect("struct must be defined before computing its layout");
+        let field_index = field_index as usize;
+        let mut offset = 0u32;
+        for field in &fields[..field_index] {
+            offset = offset.next_multiple_of(self.align_of(field)) + self.size_of(field);
+        }
+        offset.next_multiple_of(self.align_of(&fields[field_index]))
+    }
+
     /// Returns the storage size in bytes for RV32, including aggregate padding.
     pub fn size_of(&self, ty: &IrTy) -> u32 {
         match ty {

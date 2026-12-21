@@ -6,12 +6,14 @@ use std::fmt::Write;
 
 use crate::codegen::asm::emit_mem;
 use crate::ir::{
-    BasicBlock, BinaryOp, Function, FunctionId, InstId, InstructionKind, IntPredicate, IrTy,
-    Module, Operand, Terminator,
+    BasicBlock, BinaryOp, Constant, Function, FunctionId, InstId, InstructionKind, IntPredicate,
+    IrTy, Module, Operand, Terminator,
 };
 
 use self::asm::emit_addi;
-use self::register::Register::{self, A0, A1, A2, A3, A4, A5, A6, A7, Ra, Sp, T0, T1, T6, Zero};
+use self::register::Register::{
+    self, A0, A1, A2, A3, A4, A5, A6, A7, Ra, Sp, T0, T1, T2, T6, Zero,
+};
 use self::stack::{StackLayout, StackSlot};
 
 const ARGUMENT_REGISTERS: [Register; 8] = [A0, A1, A2, A3, A4, A5, A6, A7];
@@ -123,7 +125,11 @@ impl FunctionCodegen<'_> {
             InstructionKind::Alloca { .. } => self.emit_alloca(),
             InstructionKind::Load { ty, ptr } => self.emit_load(id, ty, *ptr),
             InstructionKind::Store { ty, value, ptr } => self.emit_store(ty, *value, *ptr),
-            InstructionKind::GetElementPtr { .. } => self.emit_get_element_ptr(),
+            InstructionKind::GetElementPtr {
+                source_ty,
+                ptr,
+                indices,
+            } => self.emit_get_element_ptr(id, source_ty, *ptr, indices),
             InstructionKind::Binary { op, lhs, rhs } => {
                 self.emit_binary(id, inst.result_ty(), *op, *lhs, *rhs)
             }
@@ -147,7 +153,10 @@ impl FunctionCodegen<'_> {
             IrTy::I32 | IrTy::Ptr => asm::MemoryOp::Lw,
             IrTy::Void => unreachable!("zero-sized load"),
             IrTy::Array { .. } | IrTy::Struct(_) => {
-                unimplemented!("aggregate value is not supported")
+                self.load_aggregate_address(Operand::Instruction(id), T0, T6);
+                self.load_operand(ptr, T1, T6);
+                self.emit_copy(T0, T1, self.module.size_of(ty));
+                return;
             }
         };
         self.load_operand(ptr, T0, T6);
@@ -161,7 +170,10 @@ impl FunctionCodegen<'_> {
             IrTy::I32 | IrTy::Ptr => asm::MemoryOp::Sw,
             IrTy::Void => unreachable!("zero-sized store"),
             IrTy::Array { .. } | IrTy::Struct(_) => {
-                unimplemented!("aggregate value is not supported")
+                self.load_operand(ptr, T0, T6);
+                self.load_aggregate_address(value, T1, T6);
+                self.emit_copy(T0, T1, self.module.size_of(ty));
+                return;
             }
         };
         self.load_operand(ptr, T0, T6);
@@ -169,8 +181,60 @@ impl FunctionCodegen<'_> {
         emit_mem(self.out, op, T1, T0, 0, T6);
     }
 
-    fn emit_get_element_ptr(&mut self) {
-        unimplemented!("aggregate value is not supported")
+    fn emit_copy(&mut self, dst: Register, src: Register, size: u32) {
+        writeln!(self.out, "\tmv {A0}, {dst}").unwrap();
+        writeln!(self.out, "\tmv {A1}, {src}").unwrap();
+        writeln!(self.out, "\tli {A2}, {size}").unwrap();
+        writeln!(self.out, "\tcall memcpy").unwrap();
+    }
+
+    fn emit_get_element_ptr(
+        &mut self,
+        id: InstId,
+        source_ty: &IrTy,
+        ptr: Operand,
+        indices: &[Operand],
+    ) {
+        self.load_operand(ptr, T0, T6);
+
+        let mut ty = source_ty;
+        let mut offset = 0u32; // 还未累加的常数 offset
+        for (position, &index) in indices.iter().enumerate() {
+            let stride = match (position, ty) {
+                (0, _) => self.module.size_of(ty),
+                (_, IrTy::Array { element, .. }) => {
+                    ty = element;
+                    self.module.size_of(ty)
+                }
+                (_, IrTy::Struct(struct_id)) => {
+                    let Operand::Constant(Constant::I32(field)) = index else {
+                        unreachable!("struct index must be a constant i32");
+                    };
+                    offset = offset.wrapping_add(self.module.field_offset(*struct_id, field));
+                    let fields = self.module.structs[u32::from(*struct_id) as usize]
+                        .fields
+                        .as_ref()
+                        .expect("struct must be defined before computing its layout");
+                    ty = &fields[field as usize];
+                    continue;
+                }
+                _ => unreachable!("subsequent indices require an aggregate type"),
+            };
+
+            if let Operand::Constant(Constant::I32(index)) = index {
+                offset = offset.wrapping_add(index.wrapping_mul(stride));
+            } else {
+                self.load_operand(index, T1, T6);
+                writeln!(self.out, "\tli {T2}, {}", stride as i32).unwrap();
+                writeln!(self.out, "\tmul {T1}, {T1}, {T2}").unwrap();
+                writeln!(self.out, "\tadd {T0}, {T0}, {T1}").unwrap();
+            }
+        }
+
+        if offset != 0 {
+            emit_addi(self.out, T0, T0, offset as i32, T6);
+        }
+        self.store_result(id, T0, T6);
     }
 
     fn emit_binary(
@@ -296,8 +360,6 @@ impl FunctionCodegen<'_> {
     fn load_operand(&mut self, operand: Operand, dst: Register, scratch: Register) {
         match operand {
             Operand::Constant(constant) => {
-                use crate::ir::Constant;
-
                 let value = match constant {
                     Constant::I1(value) => u32::from(value),
                     Constant::I32(value) => value,
@@ -324,6 +386,19 @@ impl FunctionCodegen<'_> {
             }
             Operand::Void => panic!("operand must not be void"),
         }
+    }
+
+    fn load_aggregate_address(&mut self, operand: Operand, dst: Register, scratch: Register) {
+        let id = match operand {
+            Operand::Instruction(id) => id,
+            Operand::Parameter(_) => todo!("aggregate parameters"),
+            _ => unreachable!("expected an aggregate operand"),
+        };
+        let slot = self
+            .stack
+            .instruction(id)
+            .expect("aggregate result must have a stack slot");
+        self.load_slot_address(slot, dst, scratch);
     }
 
     fn store_result(&mut self, id: InstId, src: Register, scratch: Register) {
