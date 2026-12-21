@@ -83,6 +83,14 @@ fn emit_inst(
         write!(out, "%v{} = ", id.0).unwrap();
     }
     match &inst.kind {
+        InstructionKind::Phi { ty, incoming } => {
+            let incoming = incoming
+                .iter()
+                .map(|(block, value)| format!("[ {}, %bb{} ]", format_operand(*value), block.0))
+                .collect::<Vec<_>>()
+                .join(", ");
+            write!(out, "phi {} {incoming}", format_ty(ty)).unwrap();
+        }
         InstructionKind::Alloca { ty } => {
             write!(out, "alloca {}", format_ty(ty)).unwrap();
         }

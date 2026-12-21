@@ -21,10 +21,13 @@ const RULES: &[fn(&Instruction) -> Option<Simplification>] = &[
     reduce_strength,
 ];
 
-// 要求定义指令的 ID 比使用它的指令的 ID 小
+// 除 phi 的传入值外，要求定义指令的 ID 比使用它的指令的 ID 小。
 pub(super) fn run(body: &mut FunctionBody) {
     let mut replacements = vec![None; body.instructions.len()];
     for (index, instruction) in body.instructions.iter_mut().enumerate() {
+        if matches!(instruction.kind, InstructionKind::Phi { .. }) {
+            continue;
+        }
         instruction.kind.for_each_operand_mut(|operand| {
             replace_operand(operand, &replacements);
         });
@@ -36,7 +39,16 @@ pub(super) fn run(body: &mut FunctionBody) {
         }
     }
 
+    let instructions = &mut body.instructions;
     for block in &mut body.blocks {
+        for id in &block.instructions {
+            let kind = &mut instructions[u32::from(*id) as usize].kind;
+            if !matches!(kind, InstructionKind::Phi { .. }) {
+                break;
+            }
+            kind.for_each_operand_mut(|operand| replace_operand(operand, &replacements));
+        }
+
         match block
             .terminator
             .as_mut()

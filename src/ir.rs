@@ -210,6 +210,11 @@ pub struct Instruction {
 
 #[derive(Debug)]
 pub enum InstructionKind {
+    Phi {
+        ty: IrTy,
+        /// One value per incoming CFG edge. Edges from the same predecessor carry the same value.
+        incoming: Vec<(BlockId, Operand)>,
+    },
     Alloca {
         ty: IrTy,
     },
@@ -256,6 +261,9 @@ impl Instruction {
 impl InstructionKind {
     pub fn for_each_operand_mut(&mut self, mut f: impl FnMut(&mut Operand)) {
         match self {
+            Self::Phi { incoming, .. } => {
+                incoming.iter_mut().for_each(|(_, value)| f(value));
+            }
             Self::Alloca { .. } => {}
             Self::Load { ptr, .. } => f(ptr),
             Self::Store { value, ptr, .. } => {

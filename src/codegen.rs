@@ -121,6 +121,7 @@ impl FunctionCodegen<'_> {
             .expect("function must have a body");
         let inst = &body.instructions[u32::from(id) as usize];
         match &inst.kind {
+            InstructionKind::Phi { .. } => unimplemented!("assembly generation for phi"),
             InstructionKind::Alloca { .. } => self.emit_alloca(),
             InstructionKind::Load { ty, ptr } => self.emit_load(id, ty, *ptr),
             InstructionKind::Store { ty, value, ptr } => self.emit_store(ty, *value, *ptr),

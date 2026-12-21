@@ -74,7 +74,7 @@ impl Builder {
             InstructionKind::Alloca { .. } | InstructionKind::GetElementPtr { .. } => {
                 Some(IrTy::Ptr)
             }
-            InstructionKind::Load { ty, .. } => Some(ty.clone()),
+            InstructionKind::Phi { ty, .. } | InstructionKind::Load { ty, .. } => Some(ty.clone()),
             InstructionKind::Store { .. } => None,
             InstructionKind::Binary { lhs, rhs, .. } => {
                 let function = &self.module.functions
@@ -123,6 +123,35 @@ impl Builder {
 
     pub fn position_at_end(&mut self, block: BlockId) {
         self.current_block_id = Some(block);
+    }
+
+    pub fn phi(&mut self, ty: IrTy, incoming: Vec<(BlockId, Operand)>) -> Operand {
+        let block_id = self.current_block_id.expect("no insertion block selected");
+        let inst = self.build_instruction(InstructionKind::Phi { ty, incoming });
+        let body = self.body_mut();
+        let block = &mut body.blocks[usize::from(block_id)];
+        let index = block.instructions.partition_point(|id| {
+            matches!(
+                body.instructions[id.0 as usize].kind,
+                InstructionKind::Phi { .. }
+            )
+        });
+        let id = InstId(body.instructions.len() as u32);
+        body.instructions.push(inst);
+        block.instructions.insert(index, id);
+        Operand::Instruction(id)
+    }
+
+    pub fn add_phi_incoming(&mut self, phi: Operand, predecessor: BlockId, value: Operand) {
+        let Operand::Instruction(id) = phi else {
+            panic!("expected a phi instruction");
+        };
+        let InstructionKind::Phi { incoming, .. } =
+            &mut self.body_mut().instructions[id.0 as usize].kind
+        else {
+            panic!("expected a phi instruction");
+        };
+        incoming.push((predecessor, value));
     }
 
     pub fn alloca_in_entry(&mut self, ty: IrTy) -> Operand {
