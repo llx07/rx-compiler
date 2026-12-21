@@ -96,7 +96,7 @@ impl FunctionCodegen<'_> {
         self.load_slot(self.stack.return_address, Ra, T6);
         emit_addi(self.out, Sp, Sp, self.frame_size as i32, T6);
 
-        writeln!(self.out, "ret").unwrap();
+        writeln!(self.out, "\tret").unwrap();
     }
 
     fn emit_block(&mut self, index: usize, block: &BasicBlock) {
