@@ -1,4 +1,4 @@
-use crate::ir::{Function, InstId, InstructionKind, Module};
+use crate::ir::{Function, InstId, InstructionKind, IrTy, Module};
 
 use super::ARGUMENT_REGISTERS;
 
@@ -12,6 +12,7 @@ pub struct StackLayout {
     /// Slot area size before frame alignment.
     pub size: u32,
     pub return_address: StackSlot,
+    pub return_slot: Option<StackSlot>,
     parameters: Vec<StackSlot>,
     instructions: Vec<Option<StackSlot>>,
 }
@@ -23,7 +24,10 @@ impl StackLayout {
             .instructions
             .iter()
             .filter_map(|inst| match &inst.kind {
-                InstructionKind::Call { args, .. } => Some(args.len()),
+                InstructionKind::Call { function, args } => {
+                    let callee = &module.functions[u32::from(*function) as usize];
+                    Some(args.len() + usize::from(callee.signature.result.is_aggregate()))
+                }
                 _ => None,
             })
             .max()
@@ -44,10 +48,16 @@ impl StackLayout {
             slot
         };
 
+        let return_slot = function
+            .signature
+            .result
+            .is_aggregate()
+            .then(|| allocate(&IrTy::Ptr));
         let parameters = function
             .signature
             .params
             .iter()
+            .map(|ty| if ty.is_aggregate() { &IrTy::Ptr } else { ty })
             .map(&mut allocate)
             .collect();
         let instructions = body
@@ -66,6 +76,7 @@ impl StackLayout {
         Some(Self {
             size,
             return_address,
+            return_slot,
             parameters,
             instructions,
         })

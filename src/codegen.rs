@@ -74,17 +74,16 @@ impl FunctionCodegen<'_> {
         emit_addi(self.out, Sp, Sp, -(self.frame_size as i32), T6);
         self.store_slot(self.stack.return_address, Ra, T6);
 
-        for (index, ty) in self.function.signature.params.iter().enumerate() {
-            match ty {
-                IrTy::I1 | IrTy::I32 | IrTy::Ptr => {}
-                IrTy::Void => unreachable!("zero-sized parameter"),
-                IrTy::Array { .. } | IrTy::Struct(_) => todo!("aggregate parameters"),
-            }
-
-            let src = if let Some(&reg) = ARGUMENT_REGISTERS.get(index) {
+        if let Some(slot) = self.stack.return_slot {
+            self.store_slot(slot, A0, T6);
+        }
+        let has_sret = self.stack.return_slot.is_some();
+        for index in 0..self.function.signature.params.len() {
+            let arg_pos = index + usize::from(has_sret);
+            let src = if let Some(&reg) = ARGUMENT_REGISTERS.get(arg_pos) {
                 reg
             } else {
-                let offset = self.frame_size + (index - ARGUMENT_REGISTERS.len()) as u32 * 4;
+                let offset = self.frame_size + (arg_pos - ARGUMENT_REGISTERS.len()) as u32 * 4;
                 emit_mem(self.out, asm::MemoryOp::Lw, T0, Sp, offset as i32, T6);
                 T0
             };
@@ -308,22 +307,29 @@ impl FunctionCodegen<'_> {
     }
 
     fn emit_call(&mut self, id: InstId, function: FunctionId, args: &[Operand]) {
+        let callee = &self.module.functions[u32::from(function) as usize];
+        let result = &callee.signature.result;
+        let has_sret = result.is_aggregate();
+        if has_sret {
+            self.load_aggregate_address(Operand::Instruction(id), A0, T6);
+        }
         for (index, &arg) in args.iter().enumerate() {
-            if let Some(&reg) = ARGUMENT_REGISTERS.get(index) {
-                self.load_operand(arg, reg, T6);
+            let arg_pos = index + usize::from(has_sret);
+            let reg = ARGUMENT_REGISTERS.get(arg_pos).copied().unwrap_or(T0);
+            if arg.ty(self.function).is_aggregate() {
+                self.load_aggregate_address(arg, reg, T6);
             } else {
-                let offset = (index - ARGUMENT_REGISTERS.len()) as i32 * 4;
-                self.load_operand(arg, T0, T6);
-                emit_mem(self.out, asm::MemoryOp::Sw, T0, Sp, offset, T6);
+                self.load_operand(arg, reg, T6);
+            }
+            if arg_pos >= ARGUMENT_REGISTERS.len() {
+                let offset = (arg_pos - ARGUMENT_REGISTERS.len()) as i32 * 4;
+                emit_mem(self.out, asm::MemoryOp::Sw, reg, Sp, offset, T6);
             }
         }
 
-        let callee = &self.module.functions[u32::from(function) as usize];
         writeln!(self.out, "\tcall {}", callee.name).unwrap();
-        match callee.signature.result {
-            IrTy::Void => {}
-            IrTy::I1 | IrTy::I32 | IrTy::Ptr => self.store_result(id, A0, T6),
-            IrTy::Array { .. } | IrTy::Struct(_) => todo!("aggregate return values"),
+        if !has_sret && *result != IrTy::Void {
+            self.store_result(id, A0, T6);
         }
     }
 
@@ -349,7 +355,11 @@ impl FunctionCodegen<'_> {
                 writeln!(self.out, "\tj .L{name}.bb{else_block}").unwrap();
             }
             Terminator::Ret(value) => {
-                if value != Operand::Void {
+                if let Some(slot) = self.stack.return_slot {
+                    self.load_slot(slot, T0, T6);
+                    self.load_aggregate_address(value, T1, T6);
+                    self.emit_copy(T0, T1, self.module.size_of(&self.function.signature.result));
+                } else if value != Operand::Void {
                     self.load_operand(value, A0, T6);
                 }
                 writeln!(self.out, "\tj .L{name}.epilogue").unwrap();
@@ -389,16 +399,19 @@ impl FunctionCodegen<'_> {
     }
 
     fn load_aggregate_address(&mut self, operand: Operand, dst: Register, scratch: Register) {
-        let id = match operand {
-            Operand::Instruction(id) => id,
-            Operand::Parameter(_) => todo!("aggregate parameters"),
+        match operand {
+            Operand::Instruction(id) => {
+                let slot = self
+                    .stack
+                    .instruction(id)
+                    .expect("aggregate result must have a stack slot");
+                self.load_slot_address(slot, dst, scratch);
+            }
+            Operand::Parameter(index) => {
+                self.load_slot(self.stack.parameter(index), dst, scratch);
+            }
             _ => unreachable!("expected an aggregate operand"),
-        };
-        let slot = self
-            .stack
-            .instruction(id)
-            .expect("aggregate result must have a stack slot");
-        self.load_slot_address(slot, dst, scratch);
+        }
     }
 
     fn store_result(&mut self, id: InstId, src: Register, scratch: Register) {
