@@ -1,0 +1,57 @@
+{
+  "source": "OJ leaderboard",
+  "cases": [
+    {
+      "case_id": "official:optimization:floyd-warshall/acc-floyd-warshall.rx@optimization",
+      "cycles": 1069539147
+    },
+    {
+      "case_id": "official:optimization:graph-bfs/acc-graph-bfs.rx@optimization",
+      "cycles": 1354773898
+    },
+    {
+      "case_id": "official:optimization:integer-mixing/acc-integer-mixing.rx@optimization",
+      "cycles": 115505377
+    },
+    {
+      "case_id": "official:optimization:jacobi-stencil/acc-jacobi-stencil.rx@optimization",
+      "cycles": 2058954965
+    },
+    {
+      "case_id": "official:optimization:knapsack/acc-knapsack.rx@optimization",
+      "cycles": 1080726686
+    },
+    {
+      "case_id": "official:optimization:large-control-flow/acc-large-control-flow.rx@optimization",
+      "cycles": 43802992
+    },
+    {
+      "case_id": "official:optimization:live-state-calls/acc-recursive-calls-preserve-32-runtime-values.rx@optimization",
+      "cycles": 828040792
+    },
+    {
+      "case_id": "official:optimization:loop-state-merges/acc-rotations-swaps-and-multiple-loop-edges.rx@optimization",
+      "cycles": 290162201
+    },
+    {
+      "case_id": "official:optimization:matrix-multiply/acc-matrix-multiply.rx@optimization",
+      "cycles": 1087539993
+    },
+    {
+      "case_id": "official:optimization:merge-sort/acc-merge-sort.rx@optimization",
+      "cycles": 3935541751
+    },
+    {
+      "case_id": "official:optimization:prime-sieve/acc-prime-sieve.rx@optimization",
+      "cycles": 734530185
+    },
+    {
+      "case_id": "official:optimization:recursive-heap-tree/acc-recursive-heap-tree.rx@optimization",
+      "cycles": 3286632162
+    },
+    {
+      "case_id": "official:optimization:scalar-optimization/acc-scalar-optimization.rx@optimization",
+      "cycles": 72606149
+    }
+  ]
+}
