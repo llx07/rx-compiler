@@ -253,6 +253,29 @@ impl Instruction {
     }
 }
 
+impl InstructionKind {
+    pub fn for_each_operand_mut(&mut self, mut f: impl FnMut(&mut Operand)) {
+        match self {
+            Self::Alloca { .. } => {}
+            Self::Load { ptr, .. } => f(ptr),
+            Self::Store { value, ptr, .. } => {
+                f(value);
+                f(ptr);
+            }
+            Self::GetElementPtr { ptr, indices, .. } => {
+                f(ptr);
+                indices.iter_mut().for_each(f);
+            }
+            Self::Binary { lhs, rhs, .. } | Self::ICmp { lhs, rhs, .. } => {
+                f(lhs);
+                f(rhs);
+            }
+            Self::ZExt { value, .. } => f(value),
+            Self::Call { args, .. } => args.iter_mut().for_each(f),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinaryOp {
     Add,
