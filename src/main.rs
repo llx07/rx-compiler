@@ -5,6 +5,7 @@ mod generated;
 mod id_alloc;
 mod ir;
 mod lower;
+mod opt;
 mod semantic;
 
 use std::path::{Path, PathBuf};
@@ -110,7 +111,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
-    let module = lower::lower(&ast, &ctx);
+    let mut module = lower::lower(&ast, &ctx);
+    opt::optimize(&mut module);
     let text = match args.stage {
         CompileStage::Ir => ir::printer::emit_module(&module),
         CompileStage::CodeGen => codegen::emit_module(&module),

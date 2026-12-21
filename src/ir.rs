@@ -20,7 +20,13 @@ impl From<FunctionId> for u32 {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct BlockId(u32);
+pub struct BlockId(pub u32);
+
+impl From<BlockId> for usize {
+    fn from(id: BlockId) -> Self {
+        id.0 as usize
+    }
+}
 
 impl From<BlockId> for u32 {
     fn from(id: BlockId) -> Self {

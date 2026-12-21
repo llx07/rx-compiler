@@ -20,9 +20,13 @@ pub struct StackLayout {
 impl StackLayout {
     pub fn new(module: &Module, function: &Function) -> Option<Self> {
         let body = function.body.as_ref()?;
-        let max_args = body
-            .instructions
-            .iter()
+        let active_insts = || {
+            body.blocks
+                .iter()
+                .flat_map(|block| block.instructions.iter().copied())
+        };
+        let max_args = active_insts()
+            .map(|id| &body.instructions[u32::from(id) as usize])
             .filter_map(|inst| match &inst.kind {
                 InstructionKind::Call { function, args } => {
                     let callee = &module.functions[u32::from(*function) as usize];
@@ -60,18 +64,21 @@ impl StackLayout {
             .map(|ty| if ty.is_aggregate() { &IrTy::Ptr } else { ty })
             .map(&mut allocate)
             .collect();
-        let instructions = body
-            .instructions
-            .iter()
-            .map(|inst| {
-                let ty = match &inst.kind {
-                    // The result is the address of the allocated slot.
-                    InstructionKind::Alloca { ty } => Some(ty),
-                    _ => inst.result_ty(),
-                };
-                ty.map(&mut allocate)
-            })
-            .collect();
+        let mut instructions = vec![None; body.instructions.len()];
+        for id in active_insts() {
+            let index = u32::from(id) as usize;
+            debug_assert!(
+                instructions[index].is_none(),
+                "instruction defined more than once"
+            );
+            let inst = &body.instructions[index];
+            let ty = match &inst.kind {
+                // The result is the address of the allocated slot.
+                InstructionKind::Alloca { ty } => Some(ty),
+                _ => inst.result_ty(),
+            };
+            instructions[index] = ty.map(&mut allocate);
+        }
 
         Some(Self {
             size,
