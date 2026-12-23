@@ -5,7 +5,6 @@ use crate::ir::{
     Constant::{self, I1, I32},
     FunctionBody, Instruction, InstructionKind, IntPredicate, IrTy, Operand,
     Operand::Constant as Const,
-    Terminator,
 };
 
 enum Simplification {
@@ -49,19 +48,11 @@ pub(super) fn run(body: &mut FunctionBody) {
             kind.for_each_operand_mut(|operand| replace_operand(operand, &replacements));
         }
 
-        match block
+        block
             .terminator
             .as_mut()
             .expect("block must have a terminator")
-        {
-            Terminator::CondBr {
-                condition: value, ..
-            }
-            | Terminator::Ret(value) => {
-                replace_operand(value, &replacements);
-            }
-            Terminator::Br(_) => {}
-        }
+            .for_each_operand_mut(|value| replace_operand(value, &replacements));
         block
             .instructions
             .retain(|&id| replacements[u32::from(id) as usize].is_none());

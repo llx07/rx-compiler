@@ -52,17 +52,8 @@ pub(super) fn run(body: &mut FunctionBody) {
             continue;
         }
 
-        match *terminator {
-            Terminator::Br(target) => visit(target),
-            Terminator::CondBr {
-                then_block,
-                else_block,
-                ..
-            } => {
-                visit(then_block);
-                visit(else_block);
-            }
-            Terminator::Ret(_) => {}
+        for target in terminator.successors() {
+            visit(target);
         }
     }
 

@@ -37,6 +37,12 @@ impl From<BlockId> for u32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct InstId(u32);
 
+impl From<InstId> for usize {
+    fn from(id: InstId) -> Self {
+        id.0 as usize
+    }
+}
+
 impl From<InstId> for u32 {
     fn from(id: InstId) -> Self {
         id.0
@@ -146,6 +152,31 @@ pub struct FunctionBody {
     pub instructions: Vec<Instruction>,
     /// The first block is the function entry.
     pub blocks: Vec<BasicBlock>,
+}
+
+impl FunctionBody {
+    pub fn insert_phi(
+        &mut self,
+        block: BlockId,
+        ty: IrTy,
+        incoming: Vec<(BlockId, Operand)>,
+    ) -> InstId {
+        let inst = Instruction {
+            result_ty: Some(ty.clone()),
+            kind: InstructionKind::Phi { ty, incoming },
+        };
+        let block = &mut self.blocks[usize::from(block)];
+        let index = block.instructions.partition_point(|id| {
+            matches!(
+                self.instructions[usize::from(*id)].kind,
+                InstructionKind::Phi { .. }
+            )
+        });
+        let id = InstId(self.instructions.len() as u32);
+        self.instructions.push(inst);
+        block.instructions.insert(index, id);
+        id
+    }
 }
 
 #[derive(Debug)]
@@ -259,6 +290,30 @@ impl Instruction {
 }
 
 impl InstructionKind {
+    pub fn for_each_operand(&self, mut f: impl FnMut(Operand)) {
+        match self {
+            Self::Phi { incoming, .. } => {
+                incoming.iter().for_each(|(_, value)| f(*value));
+            }
+            Self::Alloca { .. } => {}
+            Self::Load { ptr, .. } => f(*ptr),
+            Self::Store { value, ptr, .. } => {
+                f(*value);
+                f(*ptr);
+            }
+            Self::GetElementPtr { ptr, indices, .. } => {
+                f(*ptr);
+                indices.iter().for_each(|index| f(*index));
+            }
+            Self::Binary { lhs, rhs, .. } | Self::ICmp { lhs, rhs, .. } => {
+                f(*lhs);
+                f(*rhs);
+            }
+            Self::ZExt { value, .. } => f(*value),
+            Self::Call { args, .. } => args.iter().for_each(|arg| f(*arg)),
+        }
+    }
+
     pub fn for_each_operand_mut(&mut self, mut f: impl FnMut(&mut Operand)) {
         match self {
             Self::Phi { incoming, .. } => {
@@ -324,4 +379,44 @@ pub enum Terminator {
         else_block: BlockId,
     },
     Ret(Operand),
+}
+
+impl Terminator {
+    /// Yields one target per outgoing CFG edge (preserving duplicate edges).
+    pub fn successors(&self) -> impl Iterator<Item = BlockId> + use<> {
+        let (first, second) = match *self {
+            Self::Br(target) => (Some(target), None),
+            Self::CondBr {
+                then_block,
+                else_block,
+                ..
+            } => (Some(then_block), Some(else_block)),
+            Self::Ret(_) => (None, None),
+        };
+        first.into_iter().chain(second)
+    }
+
+    pub fn for_each_operand(&self, mut f: impl FnMut(Operand)) {
+        match *self {
+            Self::Br(_) => {}
+            Self::CondBr { condition, .. } => f(condition),
+            Self::Ret(value) => {
+                if value != Operand::Void {
+                    f(value);
+                }
+            }
+        }
+    }
+
+    pub fn for_each_operand_mut(&mut self, mut f: impl FnMut(&mut Operand)) {
+        match self {
+            Self::Br(_) => {}
+            Self::CondBr { condition, .. } => f(condition),
+            Self::Ret(value) => {
+                if *value != Operand::Void {
+                    f(value);
+                }
+            }
+        }
+    }
 }
