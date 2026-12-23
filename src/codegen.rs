@@ -6,8 +6,8 @@ use std::fmt::Write;
 
 use crate::codegen::asm::emit_mem;
 use crate::ir::{
-    BasicBlock, BinaryOp, Constant, Function, FunctionId, InstId, InstructionKind, IntPredicate,
-    IrTy, Module, Operand, Terminator,
+    BasicBlock, BinaryOp, BlockId, Constant, Function, FunctionId, InstId, InstructionKind,
+    IntPredicate, IrTy, Module, Operand, Terminator,
 };
 
 use self::asm::emit_addi;
@@ -121,7 +121,7 @@ impl FunctionCodegen<'_> {
             .expect("function must have a body");
         let inst = &body.instructions[u32::from(id) as usize];
         match &inst.kind {
-            InstructionKind::Phi { .. } => unimplemented!("assembly generation for phi"),
+            InstructionKind::Phi { .. } => self.emit_phi(),
             InstructionKind::Alloca { .. } => self.emit_alloca(),
             InstructionKind::Load { ty, ptr } => self.emit_load(id, ty, *ptr),
             InstructionKind::Store { ty, value, ptr } => self.emit_store(ty, *value, *ptr),
@@ -141,6 +141,10 @@ impl FunctionCodegen<'_> {
             InstructionKind::ZExt { value, .. } => self.emit_zext(id, *value),
             InstructionKind::Call { function, args } => self.emit_call(id, *function, args),
         }
+    }
+
+    fn emit_phi(&mut self) {
+        // Predecessors materialize incoming values on outgoing edges.
     }
 
     fn emit_alloca(&mut self) {
@@ -335,25 +339,46 @@ impl FunctionCodegen<'_> {
     }
 
     fn emit_terminator(&mut self, index: usize, term: &Terminator) {
-        let name = &self.function.name;
+        let from = BlockId(index as u32);
         match *term {
             Terminator::Br(block) => {
+                let copies = self.collect_phi_copies(from, block);
+                self.emit_phi_copies(copies);
                 let block = u32::from(block);
-                writeln!(self.out, "\tj .L{name}.bb{block}").unwrap();
+                writeln!(self.out, "\tj .L{}.bb{block}", self.function.name).unwrap();
             }
             Terminator::CondBr {
                 condition,
                 then_block,
                 else_block,
             } => {
+                let then_copies = self.collect_phi_copies(from, then_block);
+                let else_copies = self.collect_phi_copies(from, else_block);
                 self.load_operand(condition, T0, T6);
-                let then_block = u32::from(then_block);
-                let else_block = u32::from(else_block);
+                let then_id = u32::from(then_block);
+                let else_id = u32::from(else_block);
                 // Jump to each target with the wider range of j.
-                writeln!(self.out, "\tbeq {T0}, {Zero}, .L{name}.bb{index}.else").unwrap();
-                writeln!(self.out, "\tj .L{name}.bb{then_block}").unwrap();
-                writeln!(self.out, ".L{name}.bb{index}.else:").unwrap();
-                writeln!(self.out, "\tj .L{name}.bb{else_block}").unwrap();
+                writeln!(
+                    self.out,
+                    "\tbeq {T0}, {Zero}, .L{}.bb{index}.else",
+                    self.function.name
+                )
+                .unwrap();
+                if then_copies.is_empty() {
+                    writeln!(self.out, "\tj .L{}.bb{then_id}", self.function.name).unwrap();
+                } else { // 跳到 then 防止 beq 越界
+                    writeln!(self.out, "\tj .L{}.bb{index}.then", self.function.name).unwrap();
+                }
+                
+                writeln!(self.out, ".L{}.bb{index}.else:", self.function.name).unwrap();
+                self.emit_phi_copies(else_copies);
+                writeln!(self.out, "\tj .L{}.bb{else_id}", self.function.name).unwrap();
+
+                if !then_copies.is_empty() {
+                    writeln!(self.out, ".L{}.bb{index}.then:", self.function.name).unwrap();
+                    self.emit_phi_copies(then_copies);
+                    writeln!(self.out, "\tj .L{}.bb{then_id}", self.function.name).unwrap();
+                }
             }
             Terminator::Ret(value) => {
                 if let Some(slot) = self.stack.return_slot {
@@ -363,7 +388,72 @@ impl FunctionCodegen<'_> {
                 } else if value != Operand::Void {
                     self.load_operand(value, A0, T6);
                 }
-                writeln!(self.out, "\tj .L{name}.epilogue").unwrap();
+                writeln!(self.out, "\tj .L{}.epilogue", self.function.name).unwrap();
+            }
+        }
+    }
+
+    fn collect_phi_copies(&self, from: BlockId, to: BlockId) -> Vec<(InstId, Operand)> {
+        let body = self
+            .function
+            .body
+            .as_ref()
+            .expect("function must have a body");
+        let mut copies = Vec::new();
+        for &id in &body.blocks[usize::from(to)].instructions {
+            let InstructionKind::Phi { ty, incoming } =
+                &body.instructions[u32::from(id) as usize].kind
+            else {
+                break;
+            };
+            match ty {
+                IrTy::I1 | IrTy::I32 | IrTy::Ptr => {}
+                IrTy::Void => unreachable!("zero-sized phi"),
+                IrTy::Array { .. } | IrTy::Struct(_) => unimplemented!("aggregate phi"),
+            }
+            let &(_, src) = incoming
+                .iter()
+                .find(|(pred, _)| *pred == from)
+                .expect("phi must have an incoming value for predecessor");
+            if src != Operand::Instruction(id) {
+                copies.push((id, src));
+            }
+        }
+        copies
+    }
+
+    fn emit_phi_copies(&mut self, mut pending: Vec<(InstId, Operand)>) {
+        while let Some(pos) = pending.iter().position(|&(dst, _)| {
+            !pending
+                .iter()
+                .any(|&(_, src)| src == Operand::Instruction(dst))
+        }) {
+            let (dst, src) = pending.swap_remove(pos);
+            self.load_operand(src, T0, T6);
+            self.store_result(dst, T0, T6);
+        }
+
+        // Every remaining entry is part of a disjoint cycle.
+        while let Some((start_dst, mut src)) = pending.pop() {
+            self.load_operand(Operand::Instruction(start_dst), T2, T6);
+            let mut dst = start_dst;
+            loop {
+                if src == Operand::Instruction(start_dst) {
+                    self.store_result(dst, T2, T6);
+                    break;
+                }
+                self.load_operand(src, T0, T6);
+                self.store_result(dst, T0, T6);
+                let Operand::Instruction(next_dst) = src else {
+                    unreachable!("cycle operand must be a phi instruction");
+                };
+                let pos = pending
+                    .iter()
+                    .position(|&(d, _)| d == next_dst)
+                    .expect("cycle must be closed");
+                let (_, next_src) = pending.swap_remove(pos);
+                dst = next_dst;
+                src = next_src;
             }
         }
     }
