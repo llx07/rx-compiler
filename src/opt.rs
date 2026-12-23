@@ -1,4 +1,5 @@
 mod dom;
+mod mem2reg;
 mod simplify;
 mod uce;
 
@@ -9,6 +10,7 @@ pub fn optimize(module: &mut ir::Module) {
         if let Some(body) = &mut function.body {
             simplify::run(body);
             uce::run(body);
+            mem2reg::run(body);
         }
     }
 }
