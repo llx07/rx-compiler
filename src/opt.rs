@@ -1,3 +1,4 @@
+mod dce;
 mod dom;
 mod mem2reg;
 mod simplify_cfg;
@@ -18,6 +19,7 @@ pub fn optimize(module: &mut ir::Module) {
                 changed |= simplify_inst::run(body);
                 changed |= simplify_cfg::run(body);
                 changed |= uce::run(body);
+                changed |= dce::run(body);
                 if !changed {
                     break;
                 }
