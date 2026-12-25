@@ -3,10 +3,10 @@ use crate::ir::{BlockId, FunctionBody, InstId, InstructionKind, IrTy, Operand};
 use super::dom::DomInfo;
 
 /// 前置条件：所有基本块均从入口 BlockId(0) 可达（先执行 uce）。
-pub(super) fn run(body: &mut FunctionBody) {
+pub(super) fn run(body: &mut FunctionBody) -> bool {
     let allocas = collect_promotable(body);
     if allocas.is_empty() {
-        return;
+        return false;
     }
 
     let dom = DomInfo::new(body);
@@ -30,6 +30,7 @@ pub(super) fn run(body: &mut FunctionBody) {
     };
     renamer.rename_block(BlockId(0));
     renamer.apply();
+    true
 }
 
 fn collect_promotable(body: &FunctionBody) -> Vec<InstId> {

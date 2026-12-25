@@ -1,11 +1,12 @@
 use crate::ir::{BlockId, Constant, FunctionBody, InstructionKind, Operand, Terminator};
 
-pub(super) fn run(body: &mut FunctionBody) {
+pub(super) fn run(body: &mut FunctionBody) -> bool {
     if body.blocks.is_empty() {
-        return;
+        return false;
     }
 
     let entry = BlockId(0);
+    let mut changed = false;
     let mut reachable = vec![false; body.blocks.len()];
     let mut worklist = vec![entry];
     reachable[usize::from(entry)] = true;
@@ -35,6 +36,7 @@ pub(super) fn run(body: &mut FunctionBody) {
                 (else_block, then_block)
             };
             *terminator = Terminator::Br(target);
+            changed = true;
             visit(target);
             // 折叠常量分支时，删掉被取消的那条边对应的传入项
             for id in &body.blocks[usize::from(dropped)].instructions {
@@ -58,7 +60,7 @@ pub(super) fn run(body: &mut FunctionBody) {
     }
 
     if reachable.iter().all(|&is_reachable| is_reachable) {
-        return;
+        return changed;
     }
 
     let mut remap = vec![None; body.blocks.len()];
@@ -112,4 +114,5 @@ pub(super) fn run(body: &mut FunctionBody) {
         }
         true
     });
+    true
 }

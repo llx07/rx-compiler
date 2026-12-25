@@ -8,9 +8,17 @@ use crate::ir;
 pub fn optimize(module: &mut ir::Module) {
     for function in &mut module.functions {
         if let Some(body) = &mut function.body {
-            simplify::run(body);
             uce::run(body);
             mem2reg::run(body);
+
+            loop {
+                let mut changed = false;
+                changed |= simplify::run(body);
+                changed |= uce::run(body);
+                if !changed {
+                    break;
+                }
+            }
         }
     }
 }

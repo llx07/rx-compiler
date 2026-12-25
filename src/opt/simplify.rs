@@ -20,11 +20,19 @@ const RULES: &[fn(&Instruction) -> Option<Simplification>] = &[
     reduce_strength,
 ];
 
-// 除 phi 的传入值外，要求定义指令的 ID 比使用它的指令的 ID 小。
-pub(super) fn run(body: &mut FunctionBody) {
+pub(super) fn run(body: &mut FunctionBody) -> bool {
+    // 指令表保留旧 InstId，只化简仍挂在基本块中的指令。
+    let mut active = vec![false; body.instructions.len()];
+    for block in &body.blocks {
+        for &id in &block.instructions {
+            active[usize::from(id)] = true;
+        }
+    }
+
+    let mut changed = false;
     let mut replacements = vec![None; body.instructions.len()];
     for (index, instruction) in body.instructions.iter_mut().enumerate() {
-        if matches!(instruction.kind, InstructionKind::Phi { .. }) {
+        if !active[index] {
             continue;
         }
         instruction.kind.for_each_operand_mut(|operand| {
@@ -34,18 +42,24 @@ pub(super) fn run(body: &mut FunctionBody) {
         match RULES.iter().find_map(|rule| rule(instruction)) {
             Some(Simplification::Replace(value)) => replacements[index] = Some(value),
             Some(Simplification::Rewrite(kind)) => instruction.kind = kind,
-            None => {}
+            None => continue,
         }
+        changed = true;
     }
 
-    let instructions = &mut body.instructions;
+    if !changed {
+        return false;
+    }
+
+    let instructions: &mut Vec<Instruction> = &mut body.instructions;
     for block in &mut body.blocks {
-        for id in &block.instructions {
-            let kind = &mut instructions[u32::from(*id) as usize].kind;
-            if !matches!(kind, InstructionKind::Phi { .. }) {
-                break;
-            }
-            kind.for_each_operand_mut(|operand| replace_operand(operand, &replacements));
+        block
+            .instructions
+            .retain(|&id| replacements[usize::from(id)].is_none());
+        for &id in &block.instructions {
+            instructions[usize::from(id)]
+                .kind
+                .for_each_operand_mut(|operand| replace_operand(operand, &replacements));
         }
 
         block
@@ -53,15 +67,13 @@ pub(super) fn run(body: &mut FunctionBody) {
             .as_mut()
             .expect("block must have a terminator")
             .for_each_operand_mut(|value| replace_operand(value, &replacements));
-        block
-            .instructions
-            .retain(|&id| replacements[u32::from(id) as usize].is_none());
     }
+    true
 }
 
 fn replace_operand(operand: &mut Operand, replacements: &[Option<Operand>]) {
-    if let Operand::Instruction(id) = *operand
-        && let Some(replacement) = replacements[u32::from(id) as usize]
+    while let Operand::Instruction(id) = *operand
+        && let Some(replacement) = replacements[usize::from(id)]
     {
         *operand = replacement;
     }
