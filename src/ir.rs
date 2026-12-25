@@ -155,6 +155,19 @@ pub struct FunctionBody {
 }
 
 impl FunctionBody {
+    /// 按块编号收集每条入边的前驱，保留重复边。尚无终结指令的块没有出边。
+    pub fn predecessors(&self) -> Vec<Vec<BlockId>> {
+        let mut preds = vec![Vec::new(); self.blocks.len()];
+        for (index, block) in self.blocks.iter().enumerate() {
+            if let Some(terminator) = &block.terminator {
+                for successor in terminator.successors() {
+                    preds[usize::from(successor)].push(BlockId(index as u32));
+                }
+            }
+        }
+        preds
+    }
+
     pub fn insert_phi(
         &mut self,
         block: BlockId,
@@ -183,6 +196,36 @@ impl FunctionBody {
 pub struct BasicBlock {
     pub instructions: Vec<InstId>,
     pub terminator: Option<Terminator>,
+}
+
+impl BasicBlock {
+    /// 依次返回块首各条 phi 指令的传入项。
+    pub fn phi_incomings<'a>(
+        &self,
+        instructions: &'a [Instruction],
+    ) -> impl Iterator<Item = &'a [(BlockId, Operand)]> {
+        self.instructions
+            .iter()
+            .map_while(move |&id| match &instructions[usize::from(id)].kind {
+                InstructionKind::Phi { incoming, .. } => Some(incoming.as_slice()),
+                _ => None,
+            })
+    }
+
+    /// Visits the incoming list of each leading phi instruction in this block.
+    pub fn for_each_phi_incoming_mut(
+        &self,
+        instructions: &mut [Instruction],
+        mut f: impl FnMut(&mut Vec<(BlockId, Operand)>),
+    ) {
+        for &id in &self.instructions {
+            let InstructionKind::Phi { incoming, .. } = &mut instructions[usize::from(id)].kind
+            else {
+                break;
+            };
+            f(incoming);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -394,6 +437,21 @@ impl Terminator {
             Self::Ret(_) => (None, None),
         };
         first.into_iter().chain(second)
+    }
+
+    pub fn for_each_successor_mut(&mut self, mut f: impl FnMut(&mut BlockId)) {
+        match self {
+            Self::Br(target) => f(target),
+            Self::CondBr {
+                then_block,
+                else_block,
+                ..
+            } => {
+                f(then_block);
+                f(else_block);
+            }
+            Self::Ret(_) => {}
+        }
     }
 
     pub fn for_each_operand(&self, mut f: impl FnMut(Operand)) {

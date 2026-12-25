@@ -1,4 +1,4 @@
-use crate::ir::{BlockId, Constant, FunctionBody, InstructionKind, Operand, Terminator};
+use crate::ir::{BlockId, FunctionBody};
 
 pub(super) fn run(body: &mut FunctionBody) -> bool {
     if body.blocks.is_empty() {
@@ -6,61 +6,26 @@ pub(super) fn run(body: &mut FunctionBody) -> bool {
     }
 
     let entry = BlockId(0);
-    let mut changed = false;
     let mut reachable = vec![false; body.blocks.len()];
     let mut worklist = vec![entry];
     reachable[usize::from(entry)] = true;
 
     while let Some(block) = worklist.pop() {
-        let mut visit = |target: BlockId| {
+        let terminator = body.blocks[usize::from(block)]
+            .terminator
+            .as_ref()
+            .expect("block must have a terminator");
+        for target in terminator.successors() {
             let index = usize::from(target);
             if !reachable[index] {
                 reachable[index] = true;
                 worklist.push(target);
             }
-        };
-        let terminator = body.blocks[usize::from(block)]
-            .terminator
-            .as_mut()
-            .expect("block must have a terminator");
-        // 折叠常量分支
-        if let Terminator::CondBr {
-            condition: Operand::Constant(Constant::I1(condition)),
-            then_block,
-            else_block,
-        } = *terminator
-        {
-            let (target, dropped) = if condition {
-                (then_block, else_block)
-            } else {
-                (else_block, then_block)
-            };
-            *terminator = Terminator::Br(target);
-            changed = true;
-            visit(target);
-            // 折叠常量分支时，删掉被取消的那条边对应的传入项
-            for id in &body.blocks[usize::from(dropped)].instructions {
-                let InstructionKind::Phi { incoming, .. } =
-                    &mut body.instructions[u32::from(*id) as usize].kind
-                else {
-                    break;
-                };
-                let index = incoming
-                    .iter()
-                    .position(|(predecessor, _)| *predecessor == block)
-                    .expect("phi must have an incoming value for the removed edge");
-                incoming.remove(index);
-            }
-            continue;
-        }
-
-        for target in terminator.successors() {
-            visit(target);
         }
     }
 
     if reachable.iter().all(|&is_reachable| is_reachable) {
-        return changed;
+        return false;
     }
 
     let mut remap = vec![None; body.blocks.len()];
@@ -84,12 +49,7 @@ pub(super) fn run(body: &mut FunctionBody) -> bool {
         }
 
         // 重新修正 phi 的前驱
-        for id in &block.instructions {
-            let InstructionKind::Phi { incoming, .. } =
-                &mut instructions[u32::from(*id) as usize].kind
-            else {
-                break;
-            };
+        block.for_each_phi_incoming_mut(instructions, |incoming| {
             incoming.retain_mut(|(predecessor, _)| {
                 if let Some(new) = remap[usize::from(*predecessor)] {
                     *predecessor = new;
@@ -98,20 +58,13 @@ pub(super) fn run(body: &mut FunctionBody) -> bool {
                     false
                 }
             });
-        }
+        });
 
-        match block.terminator.as_mut().unwrap() {
-            Terminator::Br(target) => remap_target(target),
-            Terminator::CondBr {
-                then_block,
-                else_block,
-                ..
-            } => {
-                remap_target(then_block);
-                remap_target(else_block);
-            }
-            Terminator::Ret(_) => {}
-        }
+        block
+            .terminator
+            .as_mut()
+            .unwrap()
+            .for_each_successor_mut(remap_target);
         true
     });
     true

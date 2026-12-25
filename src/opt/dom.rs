@@ -17,7 +17,10 @@ impl DomInfo {
             };
         }
 
-        let preds = build_preds(body);
+        let mut preds = body.predecessors();
+        for block_preds in &mut preds {
+            block_preds.dedup();
+        }
         let (rpo, rpo_num) = compute_rpo(body);
         let idom = compute_idom(&preds, &rpo, &rpo_num);
         let dom_children = build_dom_children(&idom);
@@ -41,24 +44,6 @@ impl DomInfo {
     pub(super) fn df(&self, block: BlockId) -> &[BlockId] {
         &self.df[usize::from(block)]
     }
-}
-
-fn build_preds(body: &FunctionBody) -> Vec<Vec<BlockId>> {
-    let mut preds = vec![Vec::new(); body.blocks.len()];
-    for (index, block) in body.blocks.iter().enumerate() {
-        let pred = BlockId(index as u32);
-        let terminator = block
-            .terminator
-            .as_ref()
-            .expect("block must have a terminator");
-        for succ in terminator.successors() {
-            let block_preds = &mut preds[usize::from(succ)];
-            if block_preds.last() != Some(&pred) {
-                block_preds.push(pred);
-            }
-        }
-    }
-    preds
 }
 
 fn compute_rpo(body: &FunctionBody) -> (Vec<BlockId>, Vec<usize>) {
