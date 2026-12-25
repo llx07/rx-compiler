@@ -38,7 +38,6 @@ enum CompileStage {
     Parser,
     Semantic,
     Ir,
-    CodeGen,
 }
 
 fn output_writer(path: Option<&Path>) -> io::Result<io::BufWriter<Box<dyn Write>>> {
@@ -113,11 +112,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let mut module = lower::lower(&ast, &ctx);
     opt::optimize(&mut module);
-    let text = match args.stage {
-        CompileStage::Ir => ir::printer::emit_module(&module),
-        CompileStage::CodeGen => codegen::emit_module(&module),
-        _ => unreachable!(),
-    };
+    let text = ir::printer::emit_module(&module);
     let mut output = output_writer(args.output.as_deref())?;
     output.write_all(text.as_bytes())?;
     output.flush()?;
