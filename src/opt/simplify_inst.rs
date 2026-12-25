@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 
 use crate::ir::{
-    BinaryOp,
+    BinaryOp, BlockId,
     Constant::{self, I1, I32},
     FunctionBody, Instruction, InstructionKind, IntPredicate, IrTy, Operand,
     Operand::Constant as Const,
@@ -39,7 +39,11 @@ pub(super) fn run(body: &mut FunctionBody) -> bool {
             replace_operand(operand, &replacements);
         });
 
-        match RULES.iter().find_map(|rule| rule(instruction)) {
+        let simplification = match &instruction.kind {
+            InstructionKind::Phi { incoming, .. } => simplify_phi(index, incoming),
+            _ => RULES.iter().find_map(|rule| rule(instruction)),
+        };
+        match simplification {
             Some(Simplification::Replace(value)) => replacements[index] = Some(value),
             Some(Simplification::Rewrite(kind)) => instruction.kind = kind,
             None => continue,
@@ -77,6 +81,17 @@ fn replace_operand(operand: &mut Operand, replacements: &[Option<Operand>]) {
     {
         *operand = replacement;
     }
+}
+
+fn simplify_phi(index: usize, incoming: &[(BlockId, Operand)]) -> Option<Simplification> {
+    let mut values = incoming
+        .iter()
+        .map(|&(_, value)| value)
+        .filter(|&value| !matches!(value, Operand::Instruction(id) if usize::from(id) == index));
+    let first = values.next()?;
+    values
+        .all(|value| value == first)
+        .then_some(Simplification::Replace(first))
 }
 
 fn simplify_same_operands(instruction: &Instruction) -> Option<Simplification> {

@@ -1,6 +1,6 @@
 mod dom;
 mod mem2reg;
-mod simplify;
+mod simplify_inst;
 mod uce;
 
 use crate::ir;
@@ -13,7 +13,7 @@ pub fn optimize(module: &mut ir::Module) {
 
             loop {
                 let mut changed = false;
-                changed |= simplify::run(body);
+                changed |= simplify_inst::run(body);
                 changed |= uce::run(body);
                 if !changed {
                     break;
