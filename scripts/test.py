@@ -254,12 +254,18 @@ def execute(command, prefix, timeout, stdin=None):
     prefix.with_suffix(".command").write_text(command + "\n")
     with prefix.with_suffix(".stdout").open("wb") as out, prefix.with_suffix(".stderr").open("wb") as err:
         with (stdin.open("rb") if stdin else open(os.devnull, "rb")) as inp:
-            process = subprocess.Popen(command, shell=True, stdin=inp, stdout=out,
+            # 配置命令和路径引用使用 POSIX 语法，Windows 下也交给 sh 执行。
+            shell = "sh" if os.name == "nt" else "/bin/sh"
+            process = subprocess.Popen([shell, "-c", command], stdin=inp, stdout=out,
                                        stderr=err, start_new_session=True)
             try:
                 return process.wait(timeout=timeout)
             except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
-                os.killpg(process.pid, signal.SIGKILL)
+                if os.name == "nt":
+                    subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                else:
+                    os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
                 if isinstance(error, KeyboardInterrupt):
                     raise
