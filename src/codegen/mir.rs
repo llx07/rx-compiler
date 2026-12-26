@@ -1,6 +1,8 @@
 //! RV32IM 的机器中间表示。寄存器分配前完成主要指令选择和指令立即数合法化，
 //! ABI 搬运、栈帧布局、溢出栈槽访问和并行复制消解留到汇编生成阶段。
 
+mod visit;
+
 pub use crate::ir::BlockId;
 
 use super::register::Register;

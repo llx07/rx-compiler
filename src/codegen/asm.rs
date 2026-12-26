@@ -406,27 +406,12 @@ impl FrameLayout {
         }
         let mut max_args = 0;
         for inst in function.blocks.iter().flat_map(|block| &block.instructions) {
-            match inst {
-                Instruction::Copy { dst, .. }
-                | Instruction::Unary { dst, .. }
-                | Instruction::Binary { dst, .. }
-                | Instruction::BinaryImm { dst, .. }
-                | Instruction::Load { dst, .. } => record_write(*dst),
-                Instruction::Store { .. } => {}
-                Instruction::ParallelCopy(copies) => {
-                    for &(dst, _) in copies {
-                        record_write(dst);
-                    }
-                }
-                Instruction::Call { args, dst, .. } => {
-                    max_args = max_args.max(args.len());
-                    // call 会覆盖当前函数的返回地址。
-                    record_write(AllocatedLocation::Register(Register::Ra));
-                    if let Some(dst) = dst {
-                        record_write(*dst);
-                    }
-                }
+            if let Instruction::Call { args, .. } = inst {
+                max_args = max_args.max(args.len());
+                // call 会覆盖当前函数的返回地址。
+                record_write(AllocatedLocation::Register(Register::Ra));
             }
+            inst.for_each_def(&mut record_write);
         }
 
         let arg_reg_count = Register::ARGUMENT_REGISTERS.len();
