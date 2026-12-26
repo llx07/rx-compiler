@@ -1,4 +1,4 @@
-use super::{Address, Condition, Instruction, Operand::Location, Terminator};
+use super::{Address, BlockId, Condition, Instruction, Operand::Location, Terminator};
 
 impl<L: Copy> Instruction<L> {
     /// 按出现次数访问读取的位置，跳过立即数和栈地址。
@@ -91,6 +91,24 @@ impl<L: Copy> Instruction<L> {
                 }
             }
             Self::Store { .. } | Self::Call { dst: None, .. } => {}
+        }
+    }
+}
+
+impl<L> Terminator<L> {
+    /// 条件分支先访问 else 再访问 then，保留指向同一基本块的重复边。
+    pub fn for_each_successor(&self, mut f: impl FnMut(BlockId)) {
+        match *self {
+            Self::Br(target) => f(target),
+            Self::CondBr {
+                then_block,
+                else_block,
+                ..
+            } => {
+                f(else_block);
+                f(then_block);
+            }
+            Self::Ret(_) => {}
         }
     }
 }

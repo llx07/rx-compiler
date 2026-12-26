@@ -1,32 +1,92 @@
-use std::collections::HashMap;
+mod interval;
+mod liveness;
 
 use super::mir::{
     Address, AllocatedFunction, AllocatedLocation, BasicBlock, Condition, Function, Instruction,
-    Operand, Terminator, VReg, VirtualFunction,
+    Operand, StackFrame, Terminator, VReg, VirtualFunction,
 };
+use super::register::Register;
+use interval::{Interval, build_intervals};
 
-pub fn allocate(function: VirtualFunction) -> AllocatedFunction {
+struct Active {
+    reg: VReg,
+    physical: Register,
+    end: usize,
+}
+
+fn linear_scan(intervals: Vec<Interval>, frame: &mut StackFrame) -> Vec<Option<AllocatedLocation>> {
+    // MIR 优化后，虚拟寄存器编号可能不连续。
+    let count = intervals
+        .iter()
+        .map(|i| i.reg.0 as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let mut locations = vec![None; count];
+    let mut active = Vec::<Active>::new();
+
+    for interval in intervals {
+        active.retain(|a| a.end >= interval.start);
+        let free = |reg: &Register| !active.iter().any(|a| a.physical == *reg);
+        let available = if interval.crosses_call {
+            Register::CALLEE_SAVED.into_iter().find(free)
+        } else {
+            interval
+                .preferred
+                .into_iter()
+                .chain(Register::CALLER_SAVED)
+                .chain(Register::CALLEE_SAVED)
+                .find(free)
+        };
+
+        let physical = if let Some(reg) = available {
+            reg
+        } else {
+            let slot = Some(AllocatedLocation::StackSlot(frame.alloc_slot(4, 4)));
+            let victim = active
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| {
+                    !interval.crosses_call || Register::CALLEE_SAVED.contains(&a.physical)
+                })
+                .max_by_key(|(_, a)| a.end);
+            let Some((index, _)) = victim.filter(|(_, a)| a.end > interval.end) else {
+                locations[interval.reg.0 as usize] = slot;
+                continue;
+            };
+
+            let victim = active.swap_remove(index);
+            locations[victim.reg.0 as usize] = slot;
+            victim.physical
+        };
+
+        locations[interval.reg.0 as usize] = Some(AllocatedLocation::Register(physical));
+        active.push(Active {
+            reg: interval.reg,
+            physical,
+            end: interval.end,
+        });
+    }
+    locations
+}
+
+pub fn allocate(mut function: VirtualFunction) -> AllocatedFunction {
+    let intervals = build_intervals(&function);
+    let locations = linear_scan(intervals, &mut function.stack_frame);
+    let location = |reg: VReg| locations[reg.0 as usize].unwrap();
     let Function {
         name,
         params,
-        mut stack_frame,
+        stack_frame,
         blocks,
     } = function;
-    let mut slots = HashMap::new();
-    let mut slot = |reg| {
-        let id = slots
-            .entry(reg)
-            .or_insert_with(|| stack_frame.alloc_slot(4, 4));
-        AllocatedLocation::StackSlot(*id)
-    };
-    let params = params.into_iter().map(&mut slot).collect();
+    let params = params.into_iter().map(location).collect();
     let blocks = blocks
         .into_iter()
         .map(|block| BasicBlock {
             instructions: block
                 .instructions
                 .into_iter()
-                .map(|inst| instruction(inst, &mut slot))
+                .map(|inst| instruction(inst, &location))
                 .collect(),
             terminator: match block.terminator {
                 Terminator::Br(target) => Terminator::Br(target),
@@ -36,19 +96,19 @@ pub fn allocate(function: VirtualFunction) -> AllocatedFunction {
                     else_block,
                 } => Terminator::CondBr {
                     condition: match condition {
-                        Condition::Zero(reg) => Condition::Zero(slot(reg)),
-                        Condition::NonZero(reg) => Condition::NonZero(slot(reg)),
+                        Condition::Zero(reg) => Condition::Zero(location(reg)),
+                        Condition::NonZero(reg) => Condition::NonZero(location(reg)),
                         Condition::Compare { op, lhs, rhs } => Condition::Compare {
                             op,
-                            lhs: slot(lhs),
-                            rhs: slot(rhs),
+                            lhs: location(lhs),
+                            rhs: location(rhs),
                         },
                     },
                     then_block,
                     else_block,
                 },
                 Terminator::Ret(value) => {
-                    Terminator::Ret(value.map(|value| operand(value, &mut slot)))
+                    Terminator::Ret(value.map(|value| operand(value, &location)))
                 }
             },
         })
@@ -63,61 +123,61 @@ pub fn allocate(function: VirtualFunction) -> AllocatedFunction {
 
 fn instruction(
     inst: Instruction<VReg>,
-    slot: &mut impl FnMut(VReg) -> AllocatedLocation,
+    location: &impl Fn(VReg) -> AllocatedLocation,
 ) -> Instruction<AllocatedLocation> {
     use Instruction::*;
     match inst {
         Copy { dst, src } => Copy {
-            dst: slot(dst),
-            src: operand(src, slot),
+            dst: location(dst),
+            src: operand(src, location),
         },
         Unary { op, dst, src } => Unary {
             op,
-            dst: slot(dst),
-            src: slot(src),
+            dst: location(dst),
+            src: location(src),
         },
         Binary { op, dst, lhs, rhs } => Binary {
             op,
-            dst: slot(dst),
-            lhs: slot(lhs),
-            rhs: slot(rhs),
+            dst: location(dst),
+            lhs: location(lhs),
+            rhs: location(rhs),
         },
         BinaryImm { op, dst, lhs, imm } => BinaryImm {
             op,
-            dst: slot(dst),
-            lhs: slot(lhs),
+            dst: location(dst),
+            lhs: location(lhs),
             imm,
         },
         Load { kind, dst, addr } => Load {
             kind,
-            dst: slot(dst),
-            addr: address(addr, slot),
+            dst: location(dst),
+            addr: address(addr, location),
         },
         Store { kind, addr, value } => Store {
             kind,
-            addr: address(addr, slot),
-            value: slot(value),
+            addr: address(addr, location),
+            value: location(value),
         },
         ParallelCopy(copies) => ParallelCopy(
             copies
                 .into_iter()
-                .map(|(dst, src)| (slot(dst), operand(src, slot)))
+                .map(|(dst, src)| (location(dst), operand(src, location)))
                 .collect(),
         ),
         Call { callee, args, dst } => Call {
             callee,
-            args: args.into_iter().map(|arg| operand(arg, slot)).collect(),
-            dst: dst.map(slot),
+            args: args.into_iter().map(|arg| operand(arg, location)).collect(),
+            dst: dst.map(location),
         },
     }
 }
 
 fn operand(
     value: Operand<VReg>,
-    slot: &mut impl FnMut(VReg) -> AllocatedLocation,
+    location: &impl Fn(VReg) -> AllocatedLocation,
 ) -> Operand<AllocatedLocation> {
     match value {
-        Operand::Location(reg) => Operand::Location(slot(reg)),
+        Operand::Location(reg) => Operand::Location(location(reg)),
         Operand::Imm(value) => Operand::Imm(value),
         Operand::StackAddr(addr) => Operand::StackAddr(addr),
     }
@@ -125,11 +185,11 @@ fn operand(
 
 fn address(
     addr: Address<VReg>,
-    slot: &mut impl FnMut(VReg) -> AllocatedLocation,
+    location: &impl Fn(VReg) -> AllocatedLocation,
 ) -> Address<AllocatedLocation> {
     match addr {
         Address::BaseOffset { base, offset } => Address::BaseOffset {
-            base: slot(base),
+            base: location(base),
             offset,
         },
         Address::Stack(addr) => Address::Stack(addr),

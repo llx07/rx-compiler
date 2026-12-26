@@ -38,6 +38,22 @@ pub enum Register {
 }
 
 impl Register {
+    /// 可分配的调用者保存寄存器，t1、t2、t3 留给汇编生成。
+    pub const CALLER_SAVED: [Self; 12] = [
+        Self::T0,
+        Self::T4,
+        Self::T5,
+        Self::T6,
+        Self::A0,
+        Self::A1,
+        Self::A2,
+        Self::A3,
+        Self::A4,
+        Self::A5,
+        Self::A6,
+        Self::A7,
+    ];
+
     pub const CALLEE_SAVED: [Self; 12] = [
         Self::S0,
         Self::S1,
