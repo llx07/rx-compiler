@@ -119,6 +119,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         let functions = codegen::lower::lower_module(&module)
             .into_iter()
+            .map(codegen::opt::optimize)
             .map(codegen::regalloc::allocate);
         codegen::asm::emit_module(functions)
     };
