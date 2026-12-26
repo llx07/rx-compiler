@@ -3,44 +3,10 @@
 
 pub use crate::ir::BlockId;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct VReg(pub u32);
+use super::register::Register;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Register {
-    Zero,
-    Ra,
-    Sp,
-    Gp,
-    Tp,
-    T0,
-    T1,
-    T2,
-    S0,
-    S1,
-    A0,
-    A1,
-    A2,
-    A3,
-    A4,
-    A5,
-    A6,
-    A7,
-    S2,
-    S3,
-    S4,
-    S5,
-    S6,
-    S7,
-    S8,
-    S9,
-    S10,
-    S11,
-    T3,
-    T4,
-    T5,
-    T6,
-}
+pub struct VReg(pub u32);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct StackSlotId(pub u32);
@@ -67,6 +33,7 @@ impl StackFrame {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AllocatedLocation {
+    /// t1、t2、t3 由汇编生成阶段保留，分配器不得使用。
     Register(Register),
     /// 值保存在寄存器分配产生的溢出栈槽中。
     StackSlot(StackSlotId),
@@ -200,6 +167,19 @@ pub enum BranchOp {
     Ge,
     Ltu,
     Geu,
+}
+
+impl BranchOp {
+    pub fn reverse(self) -> Self {
+        match self {
+            Self::Eq => Self::Ne,
+            Self::Ne => Self::Eq,
+            Self::Lt => Self::Ge,
+            Self::Ge => Self::Lt,
+            Self::Ltu => Self::Geu,
+            Self::Geu => Self::Ltu,
+        }
+    }
 }
 
 #[derive(Debug)]

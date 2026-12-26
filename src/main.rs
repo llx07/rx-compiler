@@ -25,7 +25,7 @@ use crate::semantic::semantic_check;
 
 struct Args {
     file: PathBuf,
-    #[arg(long, short, value_enum)]
+    #[arg(long, short, value_enum, default_value_t = CompileStage::CodeGen)]
     stage: CompileStage,
     #[arg(short, long, value_name = "FILE")]
     output: Option<PathBuf>,
@@ -38,6 +38,8 @@ enum CompileStage {
     Parser,
     Semantic,
     Ir,
+    #[value(alias = "asm")]
+    CodeGen,
 }
 
 fn output_writer(path: Option<&Path>) -> io::Result<io::BufWriter<Box<dyn Write>>> {
@@ -112,7 +114,14 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let mut module = lower::lower(&ast, &ctx);
     opt::optimize(&mut module);
-    let text = ir::printer::emit_module(&module);
+    let text = if args.stage == CompileStage::Ir {
+        ir::printer::emit_module(&module)
+    } else {
+        let functions = codegen::lower::lower_module(&module)
+            .into_iter()
+            .map(codegen::regalloc::allocate);
+        codegen::asm::emit_module(functions)
+    };
     let mut output = output_writer(args.output.as_deref())?;
     output.write_all(text.as_bytes())?;
     output.flush()?;
