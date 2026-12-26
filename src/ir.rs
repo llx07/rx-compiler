@@ -1,4 +1,5 @@
 pub mod builder;
+pub mod opt;
 pub mod printer;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
