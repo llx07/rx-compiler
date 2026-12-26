@@ -57,6 +57,14 @@ pub struct StackFrame {
     pub slots: Vec<StackSlot>,
 }
 
+impl StackFrame {
+    pub fn alloc_slot(&mut self, size: u32, align: u32) -> StackSlotId {
+        let slot = StackSlotId(u32::try_from(self.slots.len()).expect("栈槽编号耗尽"));
+        self.slots.push(StackSlot { size, align });
+        slot
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AllocatedLocation {
     Register(Register),

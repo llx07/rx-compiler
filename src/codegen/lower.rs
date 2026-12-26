@@ -617,12 +617,9 @@ impl<'a> FunctionLowerer<'a> {
     }
 
     fn alloc_stack_slot(&mut self, ty: &ir::IrTy) -> mir::StackAddr {
-        let slots = &mut self.stack_frame.slots;
-        let slot = mir::StackSlotId(u32::try_from(slots.len()).expect("栈槽编号耗尽"));
-        slots.push(mir::StackSlot {
-            size: self.module.size_of(ty),
-            align: self.module.align_of(ty),
-        });
+        let slot = self
+            .stack_frame
+            .alloc_slot(self.module.size_of(ty), self.module.align_of(ty));
         mir::StackAddr { slot, offset: 0 }
     }
 }
