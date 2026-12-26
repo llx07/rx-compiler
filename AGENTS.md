@@ -4,4 +4,4 @@
 - 本项目新增注释统一采用中文
 - 不生成任何单元测试，或测试完删除单元测试
 - 不要生成 ROADMAP.md
-- 除非明确指示，不要进行 commit，commit message 格式参照过去的提交
+- 除非明确指示，不要进行 commit，commit message 格式参照过去的提交，用英语

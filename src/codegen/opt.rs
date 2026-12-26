@@ -1,4 +1,5 @@
 mod branch;
+mod copy_prop;
 mod pairs;
 mod simplify_inst;
 
@@ -22,6 +23,7 @@ pub fn optimize(function: VirtualFunction) -> VirtualFunction {
         changed |= opt.fuse_branches();
         changed |= opt.fold_pairs();
         changed |= opt.simplify_inst();
+        changed |= opt.propagate_copies();
         if !changed {
             break;
         }
