@@ -24,6 +24,7 @@ fn linear_scan(intervals: Vec<Interval>, frame: &mut StackFrame) -> Vec<Option<A
         .unwrap_or(0);
     let mut locations = vec![None; count];
     let mut active = Vec::<Active>::new();
+    let mut used = [false; 32];
 
     for interval in intervals {
         active.retain(|a| a.interval.end() >= interval.start());
@@ -37,9 +38,13 @@ fn linear_scan(intervals: Vec<Interval>, frame: &mut StackFrame) -> Vec<Option<A
         let available = if interval.crosses_call {
             Register::CALLEE_SAVED.into_iter().find(free)
         } else {
+            let used_callee_saved = Register::CALLEE_SAVED
+                .into_iter()
+                .filter(|&reg| used[reg as usize]);
             interval
                 .preferred
                 .into_iter()
+                .chain(used_callee_saved)
                 .chain(Register::CALLER_SAVED)
                 .chain(Register::CALLEE_SAVED)
                 .find(free)
@@ -74,6 +79,7 @@ fn linear_scan(intervals: Vec<Interval>, frame: &mut StackFrame) -> Vec<Option<A
             victim.physical
         };
 
+        used[physical as usize] = true;
         locations[interval.reg.0 as usize] = Some(AllocatedLocation::Register(physical));
         active.push(Active { interval, physical });
     }
