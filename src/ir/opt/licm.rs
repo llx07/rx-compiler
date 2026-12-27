@@ -1,15 +1,27 @@
 use super::{
+    aa::AliasInfo,
     dom::DomInfo,
     loops::{NaturalLoop, find_loops},
 };
-use crate::ir::{BinaryOp, Constant, FunctionBody, InstId, InstructionKind, Operand};
+use crate::ir::{
+    BinaryOp, Constant, FunctionBody, FunctionId, InstId, InstructionKind, IrTy, Operand, StructDef,
+};
 
-pub(super) fn run(body: &mut FunctionBody) -> bool {
+pub(super) fn run(
+    body: &mut FunctionBody,
+    non_capturing: &[FunctionId],
+    structs: &[StructDef],
+) -> bool {
     let dom = DomInfo::new(body);
+    let loops = find_loops(body, &dom);
+    if loops.is_empty() {
+        return false;
+    }
+    let aa = AliasInfo::new(body, non_capturing);
     let mut changed = false;
-    for loop_ in find_loops(body, &dom) {
+    for loop_ in loops {
         let mut variant = vec![false; body.instructions.len()];
-        let invariants = collect_invariants(body, &loop_, &mut variant);
+        let invariants = collect_invariants(body, &loop_, structs, &aa, &mut variant);
         if invariants.is_empty() {
             continue;
         }
@@ -39,11 +51,20 @@ pub(super) fn run(body: &mut FunctionBody) -> bool {
 fn collect_invariants(
     body: &FunctionBody,
     loop_: &NaturalLoop,
+    structs: &[StructDef],
+    aa: &AliasInfo,
     variant: &mut [bool],
 ) -> Vec<InstId> {
+    let mut stores = Vec::new();
+    let mut has_call = false;
     for &block in &loop_.blocks {
         for &id in &body.blocks[usize::from(block)].instructions {
             variant[usize::from(id)] = true;
+            match body.instructions[usize::from(id)].kind {
+                InstructionKind::Store { ptr, .. } => stores.push(ptr),
+                InstructionKind::Call { .. } => has_call = true,
+                _ => {}
+            }
         }
     }
 
@@ -58,7 +79,31 @@ fn collect_invariants(
             if matches!(kind, InstructionKind::Call { .. }) {
                 must_execute = false;
             }
-            if !can_hoist(kind, must_execute) {
+            if let InstructionKind::Load { ty, ptr } = kind {
+                // 1. 不能有 call
+                // 2. 不能是聚合类型
+                // 3. 必须被证明没有重名
+                // 4. 必须能够安全提前
+                if has_call
+                    || ty.is_aggregate()
+                    || stores.iter().any(|&store| aa.may_alias(body, *ptr, store))
+                    || (!must_execute && !is_safe_load(body, structs, *ptr, ty))
+                {
+                    continue;
+                }
+                // 仅在读取可外提且基址不变时，连同直接依赖的常量 GEP 一起移动。
+                if let Operand::Instruction(addr) = *ptr
+                    && variant[usize::from(addr)]
+                    && let InstructionKind::GetElementPtr {
+                        ptr: base, indices, ..
+                    } = &body.instructions[usize::from(addr)].kind
+                    && indices.iter().all(|i| matches!(i, Operand::Constant(_)))
+                    && !matches!(base, Operand::Instruction(id) if variant[usize::from(*id)])
+                {
+                    variant[usize::from(addr)] = false;
+                    invariants.push(addr);
+                }
+            } else if !can_hoist(kind, must_execute) {
                 continue;
             }
 
@@ -95,6 +140,43 @@ fn can_hoist(kind: &InstructionKind, must_execute: bool) -> bool {
         InstructionKind::GetElementPtr { indices, .. } => indices
             .iter()
             .any(|index| !matches!(index, Operand::Constant(_))),
+        _ => false,
+    }
+}
+
+// 零次迭代时也可读取有效栈槽，只需证明访问范围和类型匹配。
+fn is_safe_load(body: &FunctionBody, structs: &[StructDef], ptr: Operand, ty: &IrTy) -> bool {
+    use Constant::I32;
+    use InstructionKind::{Alloca, GetElementPtr};
+    use Operand::{Constant as Const, Instruction};
+
+    let Instruction(id) = ptr else { return false };
+    match &body.instructions[usize::from(id)].kind {
+        Alloca { ty: allocated } => allocated == ty,
+        GetElementPtr {
+            source_ty,
+            ptr: Instruction(base),
+            indices,
+        } => {
+            let [Const(I32(0)), Const(I32(index))] = indices.as_slice() else {
+                return false;
+            };
+            if !matches!(&body.instructions[usize::from(*base)].kind, Alloca { ty } if ty == source_ty)
+            {
+                return false;
+            }
+            match source_ty {
+                IrTy::Array { element, len } => index < len && element.as_ref() == ty,
+                IrTy::Struct(id) => {
+                    structs[u32::from(*id) as usize]
+                        .fields
+                        .as_ref()
+                        .and_then(|fields| fields.get(*index as usize))
+                        == Some(ty)
+                }
+                _ => false,
+            }
+        }
         _ => false,
     }
 }

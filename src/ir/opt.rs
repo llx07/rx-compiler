@@ -1,3 +1,4 @@
+mod aa;
 mod dce;
 mod dom;
 mod gvn;
@@ -21,6 +22,7 @@ pub fn optimize(module: &mut ir::Module) {
     }
 
     let inlined = inline::run(module);
+    let non_capturing = aa::non_capturing_functions(module);
     for function in &mut module.functions {
         if let Some(body) = &mut function.body {
             if inlined {
@@ -42,7 +44,7 @@ pub fn optimize(module: &mut ir::Module) {
                 changed |= uce::run(body);
                 changed |= gvn::run(body);
                 changed |= dce::run(body);
-                changed |= licm::run(body);
+                changed |= licm::run(body, &non_capturing, &module.structs);
                 if !changed {
                     break;
                 }
