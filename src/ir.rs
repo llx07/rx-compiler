@@ -168,6 +168,40 @@ impl FunctionBody {
         id
     }
 
+    /// 在入口块保留 alloca，将其余指令和终结指令移入新块，返回新块编号。
+    pub fn split_entry(&mut self) -> BlockId {
+        let header = BlockId(self.blocks.len() as u32);
+        let entry = &mut self.blocks[0];
+        let instructions = entry
+            .instructions
+            .extract_if(.., |id| {
+                !matches!(
+                    self.instructions[usize::from(*id)].kind,
+                    InstructionKind::Alloca { .. }
+                )
+            })
+            .collect();
+        let terminator = entry.terminator.replace(Terminator::Br(header)).unwrap();
+
+        for successor in terminator.successors() {
+            self.blocks[usize::from(successor)].for_each_phi_incoming_mut(
+                &mut self.instructions,
+                |incoming| {
+                    for (pred, _) in incoming {
+                        if *pred == BlockId(0) {
+                            *pred = header;
+                        }
+                    }
+                },
+            );
+        }
+        self.blocks.push(BasicBlock {
+            instructions,
+            terminator: Some(terminator),
+        });
+        header
+    }
+
     /// 按块编号收集每条入边的前驱，保留重复边。尚无终结指令的块没有出边。
     pub fn predecessors(&self) -> Vec<Vec<BlockId>> {
         let mut preds = vec![Vec::new(); self.blocks.len()];

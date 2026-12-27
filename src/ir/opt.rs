@@ -11,6 +11,7 @@ mod mem2reg;
 mod simplify_cfg;
 mod simplify_inst;
 mod sroa;
+mod tail_recursion;
 mod uce;
 
 use crate::ir::{self, FunctionBody, Operand};
@@ -46,7 +47,7 @@ pub fn optimize(module: &mut ir::Module) {
         vec_new: runtime("__rx_vec_new_with_size"),
         vec_struct: ir::StructId(vec_struct as u32),
     };
-    for function in &mut module.functions {
+    for (index, function) in module.functions.iter_mut().enumerate() {
         if let Some(body) = &mut function.body {
             if inlined {
                 simplify_cfg::run(body);
@@ -59,6 +60,8 @@ pub fn optimize(module: &mut ir::Module) {
                     break;
                 }
             }
+
+            tail_recursion::run(body, ir::FunctionId(index as u32), &function.signature);
 
             loop {
                 let mut changed = false;
