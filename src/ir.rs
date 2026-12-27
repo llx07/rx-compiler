@@ -193,7 +193,7 @@ impl FunctionBody {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct BasicBlock {
     pub instructions: Vec<InstId>,
     pub terminator: Option<Terminator>,
@@ -279,13 +279,13 @@ impl Operand {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Instruction {
     pub kind: InstructionKind,
     result_ty: Option<IrTy>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum InstructionKind {
     Phi {
         ty: IrTy,
@@ -416,7 +416,7 @@ pub enum IntPredicate {
     Uge,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Terminator {
     Br(BlockId),
     CondBr {

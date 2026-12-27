@@ -1,5 +1,6 @@
 mod dce;
 mod dom;
+mod inline;
 mod mem2reg;
 mod simplify_cfg;
 mod simplify_inst;
@@ -12,7 +13,18 @@ pub fn optimize(module: &mut ir::Module) {
         if let Some(body) = &mut function.body {
             simplify_cfg::run(body);
             uce::run(body);
-            mem2reg::run(body);
+        }
+    }
+
+    let inlined = inline::run(module);
+    for function in &mut module.functions {
+        if let Some(body) = &mut function.body {
+            if inlined {
+                simplify_cfg::run(body);
+                uce::run(body);
+            }
+            // 提升保存引用的栈槽后，被引用的变量也可能满足提升条件。
+            while mem2reg::run(body) {}
 
             loop {
                 let mut changed = false;
