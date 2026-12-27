@@ -1,7 +1,10 @@
+use std::ops::Range;
+
 use crate::ir::{BlockId, FunctionBody};
 
 pub(super) struct DomInfo {
     preds: Vec<Vec<BlockId>>,
+    intervals: Vec<Range<usize>>,
     dom_children: Vec<Vec<BlockId>>,
     df: Vec<Vec<BlockId>>,
 }
@@ -12,6 +15,7 @@ impl DomInfo {
         if body.blocks.is_empty() {
             return Self {
                 preds: Vec::new(),
+                intervals: Vec::new(),
                 dom_children: Vec::new(),
                 df: Vec::new(),
             };
@@ -28,6 +32,7 @@ impl DomInfo {
 
         Self {
             preds,
+            intervals: compute_intervals(&dom_children),
             dom_children,
             df,
         }
@@ -37,6 +42,14 @@ impl DomInfo {
         &self.preds[usize::from(block)]
     }
 
+    pub(super) fn preorder(&self, block: BlockId) -> usize {
+        self.intervals[usize::from(block)].start
+    }
+
+    pub(super) fn dominates(&self, dominator: BlockId, block: BlockId) -> bool {
+        self.intervals[usize::from(dominator)].contains(&self.preorder(block))
+    }
+
     pub(super) fn dom_children(&self, block: BlockId) -> &[BlockId] {
         &self.dom_children[usize::from(block)]
     }
@@ -44,6 +57,28 @@ impl DomInfo {
     pub(super) fn df(&self, block: BlockId) -> &[BlockId] {
         &self.df[usize::from(block)]
     }
+}
+
+/// 支配树中每棵子树的先序编号构成一个左闭右开区间。
+fn compute_intervals(children: &[Vec<BlockId>]) -> Vec<Range<usize>> {
+    fn dfs(
+        block: BlockId,
+        children: &[Vec<BlockId>],
+        intervals: &mut [Range<usize>],
+        start: usize,
+    ) -> usize {
+        let index = usize::from(block);
+        let mut end = start + 1;
+        for &child in &children[index] {
+            end = dfs(child, children, intervals, end);
+        }
+        intervals[index] = start..end;
+        end
+    }
+
+    let mut intervals = vec![0..0; children.len()];
+    dfs(BlockId(0), children, &mut intervals, 0);
+    intervals
 }
 
 fn compute_rpo(body: &FunctionBody) -> (Vec<BlockId>, Vec<usize>) {

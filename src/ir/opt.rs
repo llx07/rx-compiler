@@ -2,6 +2,8 @@ mod dce;
 mod dom;
 mod gvn;
 mod inline;
+mod licm;
+mod loops;
 mod mem2reg;
 mod simplify_cfg;
 mod simplify_inst;
@@ -40,6 +42,7 @@ pub fn optimize(module: &mut ir::Module) {
                 changed |= uce::run(body);
                 changed |= gvn::run(body);
                 changed |= dce::run(body);
+                changed |= licm::run(body);
                 if !changed {
                     break;
                 }
