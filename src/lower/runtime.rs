@@ -11,11 +11,8 @@ pub(super) enum RuntimeFunction {
     Memcpy,
     Memmove,
     Memset,
-    VecNew,
     VecNewWithSize,
-    VecLen,
-    VecIsEmpty,
-    VecPush,
+    VecGrow,
     VecRemove,
 }
 
@@ -80,33 +77,15 @@ impl IrLowerer<'_> {
                 IrTy::Ptr,
             ),
             (
-                RuntimeFunction::VecNew,
-                "__rx_vec_new",
-                vec![IrTy::Ptr],
-                IrTy::Void,
-            ),
-            (
                 RuntimeFunction::VecNewWithSize,
                 "__rx_vec_new_with_size",
                 vec![IrTy::Ptr, IrTy::I32, IrTy::I32],
                 IrTy::Void,
             ),
             (
-                RuntimeFunction::VecLen,
-                "__rx_vec_len",
-                vec![IrTy::Ptr],
-                IrTy::I32,
-            ),
-            (
-                RuntimeFunction::VecIsEmpty,
-                "__rx_vec_is_empty",
-                vec![IrTy::Ptr],
-                IrTy::I32,
-            ),
-            (
-                RuntimeFunction::VecPush,
-                "__rx_vec_push",
-                vec![IrTy::Ptr, IrTy::Ptr, IrTy::I32],
+                RuntimeFunction::VecGrow,
+                "__rx_vec_grow",
+                vec![IrTy::Ptr, IrTy::I32],
                 IrTy::Void,
             ),
             (

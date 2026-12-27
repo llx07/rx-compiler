@@ -28,13 +28,6 @@ struct rx_vec {
   uint32_t capacity;
 };
 
-void __rx_vec_new(void *vec) {
-  struct rx_vec *v = vec;
-  v->data = 0;
-  v->len = 0;
-  v->capacity = 0;
-}
-
 void __rx_vec_new_with_size(void *vec, uint32_t size, uint32_t element_size) {
   struct rx_vec *v = vec;
   v->data = size ? malloc(size * element_size) : 0;
@@ -42,17 +35,7 @@ void __rx_vec_new_with_size(void *vec, uint32_t size, uint32_t element_size) {
   v->capacity = size;
 }
 
-uint32_t __rx_vec_len(const void *vec) {
-  const struct rx_vec *v = vec;
-  return v->len;
-}
-
-int32_t __rx_vec_is_empty(const void *vec) {
-  return __rx_vec_len(vec) == 0;
-}
-
-// internal helper with no exported symbol
-static void rx_vec_grow(void *vec, uint32_t element_size) {
+void __rx_vec_grow(void *vec, uint32_t element_size) {
   struct rx_vec *v = vec;
   uint32_t capacity = v->capacity ? v->capacity * 2 : 4;
   void *data = malloc(capacity * element_size);
@@ -60,14 +43,6 @@ static void rx_vec_grow(void *vec, uint32_t element_size) {
     memcpy(data, v->data, v->len * element_size);
   v->data = data;
   v->capacity = capacity;
-}
-
-void __rx_vec_push(void *vec, const void *value, uint32_t element_size) {
-  struct rx_vec *v = vec;
-  if (v->len == v->capacity)
-    rx_vec_grow(v, element_size);
-  memcpy((char *)v->data + v->len * element_size, value, element_size);
-  v->len += 1;
 }
 
 void __rx_vec_remove(void *vec, uint32_t index, void *result,

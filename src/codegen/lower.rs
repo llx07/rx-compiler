@@ -563,6 +563,7 @@ impl<'a> FunctionLowerer<'a> {
             }
             ir::Operand::Constant(ir::Constant::I1(value)) => Operand::Imm(i32::from(value)),
             ir::Operand::Constant(ir::Constant::I32(value)) => Operand::Imm(value as i32),
+            ir::Operand::Constant(ir::Constant::Null) => Operand::Imm(0),
         }
     }
 

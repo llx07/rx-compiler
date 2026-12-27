@@ -233,6 +233,7 @@ impl BasicBlock {
 pub enum Constant {
     I1(bool),
     I32(u32),
+    Null,
 }
 
 impl Constant {
@@ -240,6 +241,7 @@ impl Constant {
         match self {
             Self::I1(_) => &IrTy::I1,
             Self::I32(_) => &IrTy::I32,
+            Self::Null => &IrTy::Ptr,
         }
     }
 }

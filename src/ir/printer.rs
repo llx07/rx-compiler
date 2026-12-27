@@ -37,6 +37,7 @@ fn format_operand(operand: Operand) -> String {
         Operand::Constant(constant) => match constant {
             Constant::I1(value) => value.to_string(),
             Constant::I32(value) => value.to_string(),
+            Constant::Null => "null".into(),
         },
     }
 }
