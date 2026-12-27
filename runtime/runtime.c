@@ -12,15 +12,6 @@ extern void *malloc(uint32_t size);
 extern void *memcpy(void *dest, const void *src, uint32_t size);
 extern void *memmove(void *dest, const void *src, uint32_t size);
 
-/*
- * Valid course allocations have nonzero size and alignment 1 or 4. REIMU's
- * malloc result satisfies both alignments. Objects are not individually freed.
- */
-void *__rx_alloc(uint32_t size, uint32_t align) {
-  (void)align;
-  return malloc(size);
-}
-
 int32_t get_i32(void) {
   int32_t value;
   (void)scanf("%d", &value);
@@ -46,7 +37,7 @@ void __rx_vec_new(void *vec) {
 
 void __rx_vec_new_with_size(void *vec, uint32_t size, uint32_t element_size) {
   struct rx_vec *v = vec;
-  v->data = size ? __rx_alloc(size * element_size, 4) : 0;
+  v->data = size ? malloc(size * element_size) : 0;
   v->len = size;
   v->capacity = size;
 }
@@ -64,7 +55,7 @@ int32_t __rx_vec_is_empty(const void *vec) {
 static void rx_vec_grow(void *vec, uint32_t element_size) {
   struct rx_vec *v = vec;
   uint32_t capacity = v->capacity ? v->capacity * 2 : 4;
-  void *data = __rx_alloc(capacity * element_size, 4);
+  void *data = malloc(capacity * element_size);
   if (v->len)
     memcpy(data, v->data, v->len * element_size);
   v->data = data;

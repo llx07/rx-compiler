@@ -2,15 +2,6 @@
 	.attribute	5, "rv32i2p1_m2p0_zmmul1p0"
 	.file	"runtime.c"
 	.text
-	.globl	__rx_alloc                      # -- Begin function __rx_alloc
-	.p2align	2
-	.type	__rx_alloc,@function
-__rx_alloc:                             # @__rx_alloc
-# %bb.0:
-	tail	malloc
-.Lfunc_end0:
-	.size	__rx_alloc, .Lfunc_end0-__rx_alloc
-                                        # -- End function
 	.globl	get_i32                         # -- Begin function get_i32
 	.p2align	2
 	.type	get_i32,@function
@@ -26,8 +17,8 @@ get_i32:                                # @get_i32
 	lw	ra, 12(sp)                      # 4-byte Folded Reload
 	addi	sp, sp, 16
 	ret
-.Lfunc_end1:
-	.size	get_i32, .Lfunc_end1-get_i32
+.Lfunc_end0:
+	.size	get_i32, .Lfunc_end0-get_i32
                                         # -- End function
 	.globl	print_i32                       # -- Begin function print_i32
 	.p2align	2
@@ -40,8 +31,8 @@ print_i32:                              # @print_i32
 	mv	a0, a1
 	mv	a1, a2
 	tail	printf
-.Lfunc_end2:
-	.size	print_i32, .Lfunc_end2-print_i32
+.Lfunc_end1:
+	.size	print_i32, .Lfunc_end1-print_i32
                                         # -- End function
 	.globl	println_i32                     # -- Begin function println_i32
 	.p2align	2
@@ -54,8 +45,8 @@ println_i32:                            # @println_i32
 	mv	a0, a1
 	mv	a1, a2
 	tail	printf
-.Lfunc_end3:
-	.size	println_i32, .Lfunc_end3-println_i32
+.Lfunc_end2:
+	.size	println_i32, .Lfunc_end2-println_i32
                                         # -- End function
 	.globl	__rx_vec_new                    # -- Begin function __rx_vec_new
 	.p2align	2
@@ -66,8 +57,8 @@ __rx_vec_new:                           # @__rx_vec_new
 	sw	zero, 4(a0)
 	sw	zero, 8(a0)
 	ret
-.Lfunc_end4:
-	.size	__rx_vec_new, .Lfunc_end4-__rx_vec_new
+.Lfunc_end3:
+	.size	__rx_vec_new, .Lfunc_end3-__rx_vec_new
                                         # -- End function
 	.globl	__rx_vec_new_with_size          # -- Begin function __rx_vec_new_with_size
 	.p2align	2
@@ -80,14 +71,14 @@ __rx_vec_new_with_size:                 # @__rx_vec_new_with_size
 	sw	s1, 4(sp)                       # 4-byte Folded Spill
 	mv	s0, a1
 	mv	s1, a0
-	beqz	a1, .LBB5_2
+	beqz	a1, .LBB4_2
 # %bb.1:
 	mul	a0, a2, s0
 	call	malloc
-	j	.LBB5_3
-.LBB5_2:
+	j	.LBB4_3
+.LBB4_2:
 	li	a0, 0
-.LBB5_3:
+.LBB4_3:
 	sw	a0, 0(s1)
 	sw	s0, 4(s1)
 	sw	s0, 8(s1)
@@ -96,8 +87,8 @@ __rx_vec_new_with_size:                 # @__rx_vec_new_with_size
 	lw	s1, 4(sp)                       # 4-byte Folded Reload
 	addi	sp, sp, 16
 	ret
-.Lfunc_end5:
-	.size	__rx_vec_new_with_size, .Lfunc_end5-__rx_vec_new_with_size
+.Lfunc_end4:
+	.size	__rx_vec_new_with_size, .Lfunc_end4-__rx_vec_new_with_size
                                         # -- End function
 	.globl	__rx_vec_len                    # -- Begin function __rx_vec_len
 	.p2align	2
@@ -106,8 +97,8 @@ __rx_vec_len:                           # @__rx_vec_len
 # %bb.0:
 	lw	a0, 4(a0)
 	ret
-.Lfunc_end6:
-	.size	__rx_vec_len, .Lfunc_end6-__rx_vec_len
+.Lfunc_end5:
+	.size	__rx_vec_len, .Lfunc_end5-__rx_vec_len
                                         # -- End function
 	.globl	__rx_vec_is_empty               # -- Begin function __rx_vec_is_empty
 	.p2align	2
@@ -117,8 +108,8 @@ __rx_vec_is_empty:                      # @__rx_vec_is_empty
 	lw	a0, 4(a0)
 	seqz	a0, a0
 	ret
-.Lfunc_end7:
-	.size	__rx_vec_is_empty, .Lfunc_end7-__rx_vec_is_empty
+.Lfunc_end6:
+	.size	__rx_vec_is_empty, .Lfunc_end6-__rx_vec_is_empty
                                         # -- End function
 	.globl	__rx_vec_push                   # -- Begin function __rx_vec_push
 	.p2align	2
@@ -136,38 +127,38 @@ __rx_vec_push:                          # @__rx_vec_push
 	mv	s0, a0
 	lw	a0, 4(a0)
 	lw	a2, 8(s0)
-	bne	a0, a2, .LBB8_3
+	bne	a0, a2, .LBB7_3
 # %bb.1:
 	mv	s4, a1
-	bnez	a0, .LBB8_4
+	bnez	a0, .LBB7_4
 # %bb.2:
 	li	s3, 4
-	j	.LBB8_5
-.LBB8_3:
+	j	.LBB7_5
+.LBB7_3:
 	lw	s2, 0(s0)
-	j	.LBB8_9
-.LBB8_4:
+	j	.LBB7_9
+.LBB7_4:
 	slli	s3, a0, 1
-.LBB8_5:
+.LBB7_5:
 	mul	a0, s3, s1
 	call	malloc
 	lw	a2, 4(s0)
 	mv	s2, a0
-	beqz	a2, .LBB8_7
+	beqz	a2, .LBB7_7
 # %bb.6:
 	lw	a1, 0(s0)
 	mul	a2, a2, s1
 	mv	a0, s2
 	call	memcpy
 	lw	a0, 4(s0)
-	j	.LBB8_8
-.LBB8_7:
+	j	.LBB7_8
+.LBB7_7:
 	li	a0, 0
-.LBB8_8:
+.LBB7_8:
 	mv	a1, s4
 	sw	s2, 0(s0)
 	sw	s3, 8(s0)
-.LBB8_9:
+.LBB7_9:
 	mul	a0, a0, s1
 	add	a0, s2, a0
 	mv	a2, s1
@@ -183,8 +174,8 @@ __rx_vec_push:                          # @__rx_vec_push
 	lw	s4, 8(sp)                       # 4-byte Folded Reload
 	addi	sp, sp, 32
 	ret
-.Lfunc_end8:
-	.size	__rx_vec_push, .Lfunc_end8-__rx_vec_push
+.Lfunc_end7:
+	.size	__rx_vec_push, .Lfunc_end7-__rx_vec_push
                                         # -- End function
 	.globl	__rx_vec_remove                 # -- Begin function __rx_vec_remove
 	.p2align	2
@@ -224,8 +215,8 @@ __rx_vec_remove:                        # @__rx_vec_remove
 	lw	s3, 12(sp)                      # 4-byte Folded Reload
 	addi	sp, sp, 32
 	ret
-.Lfunc_end9:
-	.size	__rx_vec_remove, .Lfunc_end9-__rx_vec_remove
+.Lfunc_end8:
+	.size	__rx_vec_remove, .Lfunc_end8-__rx_vec_remove
                                         # -- End function
 	.type	.L.str,@object                  # @.str
 	.section	.rodata.str1.1,"aMS",@progbits,1
@@ -238,6 +229,6 @@ __rx_vec_remove:                        # @__rx_vec_remove
 	.asciz	"%d\n"
 	.size	.L.str.1, 4
 
-	.ident	"Homebrew clang version 22.1.8"
+	.ident	"clang version 22.1.8 (https://github.com/llvm/llvm-project ca7933e47d3a3451d81e72ac174dcb5aa28b59d1)"
 	.section	".note.GNU-stack","",@progbits
 	.addrsig

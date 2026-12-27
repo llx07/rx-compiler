@@ -150,11 +150,8 @@ impl IrLowerer<'_> {
 
                 let ir_ty = self.lower_ty(inner_ty.as_ref().clone());
                 let result = self.builder.call(
-                    self.runtime_functions[&RuntimeFunction::Alloc],
-                    vec![
-                        Operand::const_i32(self.builder.module.size_of(&ir_ty)),
-                        Operand::const_i32(self.builder.module.align_of(&ir_ty)),
-                    ],
+                    self.runtime_functions[&RuntimeFunction::Malloc],
+                    vec![Operand::const_i32(self.builder.module.size_of(&ir_ty))],
                 );
                 self.builder.store(cloned, result);
                 result

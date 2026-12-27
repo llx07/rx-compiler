@@ -7,7 +7,7 @@ use super::IrLowerer;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum RuntimeFunction {
-    Alloc,
+    Malloc,
     Memcpy,
     Memmove,
     Memset,
@@ -56,9 +56,9 @@ impl IrLowerer<'_> {
         // Runtime helpers are not source-visible values.
         for (function, name, params, result) in [
             (
-                RuntimeFunction::Alloc,
-                "__rx_alloc",
-                vec![IrTy::I32, IrTy::I32],
+                RuntimeFunction::Malloc,
+                "malloc",
+                vec![IrTy::I32],
                 IrTy::Ptr,
             ),
             (
