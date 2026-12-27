@@ -5,12 +5,55 @@ use crate::codegen::mir::{BlockId, Instruction, Operand, Terminator, VReg, Virtu
 use crate::codegen::register::Register;
 
 #[derive(Debug)]
+struct Range {
+    start: usize,
+    end: usize,
+}
+
+#[derive(Debug)]
 pub(super) struct Interval {
     pub reg: VReg,
-    pub start: usize,
-    pub end: usize,
+    ranges: Vec<Range>,
+    /// 整个区间的读写次数，不计基本块边界的活跃标记。
+    pub weight: usize,
     pub crosses_call: bool,
     pub preferred: Option<Register>,
+}
+
+impl Interval {
+    pub fn start(&self) -> usize {
+        self.ranges[0].start
+    }
+
+    pub fn end(&self) -> usize {
+        self.ranges.last().unwrap().end
+    }
+
+    pub fn intersects(&self, other: &Self) -> bool {
+        let mut a = self.ranges.iter().peekable();
+        let mut b = other.ranges.iter().peekable();
+        while let (Some(x), Some(y)) = (a.peek(), b.peek()) {
+            if x.end < y.start {
+                a.next();
+            } else if y.end < x.start {
+                b.next();
+            } else {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn merge_ranges(&mut self) {
+        self.ranges.sort_unstable_by_key(|r| r.start);
+        self.ranges.dedup_by(|next, prev| {
+            if next.start > prev.end + 1 {
+                return false;
+            }
+            prev.end = prev.end.max(next.end);
+            true
+        });
+    }
 }
 
 fn reverse_postorder(function: &VirtualFunction) -> Vec<BlockId> {
@@ -38,26 +81,26 @@ fn reverse_postorder(function: &VirtualFunction) -> Vec<BlockId> {
     order
 }
 
-fn touch(intervals: &mut HashMap<VReg, Interval>, reg: VReg, pos: usize) -> &mut Interval {
-    let interval = intervals.entry(reg).or_insert(Interval {
+fn interval_for(intervals: &mut HashMap<VReg, Interval>, reg: VReg) -> &mut Interval {
+    intervals.entry(reg).or_insert(Interval {
         reg,
-        start: pos,
-        end: pos,
+        ranges: Vec::new(),
+        weight: 0,
         crosses_call: false,
         preferred: None,
-    });
-    interval.start = interval.start.min(pos);
-    interval.end = interval.end.max(pos);
-    interval
+    })
 }
 
 pub(super) fn build_intervals(function: &VirtualFunction) -> Vec<Interval> {
     let rpo = reverse_postorder(function);
-    let mut liveness = liveness::analyze(function, &rpo);
+    let liveness = liveness::analyze(function, &rpo);
 
     let mut intervals = HashMap::new();
     for (index, &reg) in function.params.iter().enumerate() {
-        touch(&mut intervals, reg, 0).preferred = Register::ARGUMENT_REGISTERS.get(index).copied();
+        let interval = interval_for(&mut intervals, reg);
+        interval.ranges.push(Range { start: 0, end: 0 });
+        interval.weight += 1;
+        interval.preferred = Register::ARGUMENT_REGISTERS.get(index).copied();
     }
 
     // 闭区间中奇数位置读、偶数位置写，终结指令也占两个位置。
@@ -66,13 +109,12 @@ pub(super) fn build_intervals(function: &VirtualFunction) -> Vec<Interval> {
         let i = usize::from(id);
         let block = &function.blocks[i];
         let end = start + block.instructions.len() * 2 + 1;
-        let mut live = std::mem::take(&mut liveness[i].live_out);
-        for &reg in &live {
-            touch(&mut intervals, reg, end);
-        }
+        // 逆向扫描时记录每个未闭合活跃段的末端，遇到定义或块入口时闭合。
+        let mut live: HashMap<_, _> = liveness[i].live_out.iter().map(|&reg| (reg, end)).collect();
         block.terminator.for_each_use(|reg| {
-            live.insert(reg);
-            let interval = touch(&mut intervals, reg, end - 1);
+            live.entry(reg).or_insert(end - 1);
+            let interval = interval_for(&mut intervals, reg);
+            interval.weight += 1;
             if matches!(block.terminator, Terminator::Ret(_)) {
                 interval.preferred.get_or_insert(Register::A0);
             }
@@ -81,13 +123,16 @@ pub(super) fn build_intervals(function: &VirtualFunction) -> Vec<Interval> {
         for (index, inst) in block.instructions.iter().enumerate().rev() {
             let read = start + index * 2;
             inst.for_each_def(|reg| {
-                live.remove(&reg);
-                touch(&mut intervals, reg, read + 1);
+                let start = read + 1;
+                let end = live.remove(&reg).unwrap();
+                let interval = interval_for(&mut intervals, reg);
+                interval.ranges.push(Range { start, end });
+                interval.weight += 1;
             });
             // 此时已排除调用结果，还未加入仅用于本次传参的值。
             if let Instruction::Call { args, dst, .. } = inst {
-                for reg in &live {
-                    intervals.get_mut(reg).unwrap().crosses_call = true;
+                for &reg in live.keys() {
+                    interval_for(&mut intervals, reg).crosses_call = true;
                 }
                 // 定义处的偏好覆盖使用处的偏好。
                 if let Some(reg) = dst {
@@ -95,23 +140,28 @@ pub(super) fn build_intervals(function: &VirtualFunction) -> Vec<Interval> {
                 }
                 for (arg, physical) in args.iter().zip(Register::ARGUMENT_REGISTERS) {
                     if let Operand::Location(reg) = arg {
-                        touch(&mut intervals, *reg, read)
+                        interval_for(&mut intervals, *reg)
                             .preferred
                             .get_or_insert(physical);
                     }
                 }
             }
             inst.for_each_use(|reg| {
-                live.insert(reg);
-                touch(&mut intervals, reg, read);
+                live.entry(reg).or_insert(read);
+                interval_for(&mut intervals, reg).weight += 1;
             });
         }
-        for &reg in &live {
-            touch(&mut intervals, reg, start);
+        for (reg, end) in live {
+            interval_for(&mut intervals, reg)
+                .ranges
+                .push(Range { start, end });
         }
         start = end + 1;
     }
     let mut intervals: Vec<_> = intervals.into_values().collect();
-    intervals.sort_unstable_by_key(|interval| (interval.start, interval.reg.0));
+    for interval in &mut intervals {
+        interval.merge_ranges();
+    }
+    intervals.sort_unstable_by_key(|interval| (interval.start(), interval.reg.0));
     intervals
 }

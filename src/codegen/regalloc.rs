@@ -1,6 +1,8 @@
 mod interval;
 mod liveness;
 
+use std::cmp::Reverse;
+
 use super::mir::{
     Address, AllocatedFunction, AllocatedLocation, BasicBlock, Condition, Function, Instruction,
     Operand, StackFrame, Terminator, VReg, VirtualFunction,
@@ -9,9 +11,8 @@ use super::register::Register;
 use interval::{Interval, build_intervals};
 
 struct Active {
-    reg: VReg,
+    interval: Interval,
     physical: Register,
-    end: usize,
 }
 
 fn linear_scan(intervals: Vec<Interval>, frame: &mut StackFrame) -> Vec<Option<AllocatedLocation>> {
@@ -25,8 +26,14 @@ fn linear_scan(intervals: Vec<Interval>, frame: &mut StackFrame) -> Vec<Option<A
     let mut active = Vec::<Active>::new();
 
     for interval in intervals {
-        active.retain(|a| a.end >= interval.start);
-        let free = |reg: &Register| !active.iter().any(|a| a.physical == *reg);
+        active.retain(|a| a.interval.end() >= interval.start());
+        let mut conflicts = [0usize; 32];
+        for a in &active {
+            if a.interval.intersects(&interval) {
+                conflicts[a.physical as usize] += 1;
+            }
+        }
+        let free = |reg: &Register| conflicts[*reg as usize] == 0;
         let available = if interval.crosses_call {
             Register::CALLEE_SAVED.into_iter().find(free)
         } else {
@@ -42,29 +49,33 @@ fn linear_scan(intervals: Vec<Interval>, frame: &mut StackFrame) -> Vec<Option<A
             reg
         } else {
             let slot = Some(AllocatedLocation::StackSlot(frame.alloc_slot(4, 4)));
+            // 优先溢出读写次数少的区间，同权时选择结束最晚的区间。
+            let spill_key = |i: &Interval| (Reverse(i.weight), i.end());
             let victim = active
                 .iter()
                 .enumerate()
                 .filter(|(_, a)| {
                     !interval.crosses_call || Register::CALLEE_SAVED.contains(&a.physical)
                 })
-                .max_by_key(|(_, a)| a.end);
-            let Some((index, _)) = victim.filter(|(_, a)| a.end > interval.end) else {
+                // 同一寄存器可被多个区间复用，单次淘汰必须能解除全部冲突。
+                .filter(|(_, a)| {
+                    conflicts[a.physical as usize] == 1 && a.interval.intersects(&interval)
+                })
+                .max_by_key(|(_, a)| spill_key(&a.interval));
+            let Some((index, _)) =
+                victim.filter(|(_, a)| spill_key(&a.interval) > spill_key(&interval))
+            else {
                 locations[interval.reg.0 as usize] = slot;
                 continue;
             };
 
             let victim = active.swap_remove(index);
-            locations[victim.reg.0 as usize] = slot;
+            locations[victim.interval.reg.0 as usize] = slot;
             victim.physical
         };
 
         locations[interval.reg.0 as usize] = Some(AllocatedLocation::Register(physical));
-        active.push(Active {
-            reg: interval.reg,
-            physical,
-            end: interval.end,
-        });
+        active.push(Active { interval, physical });
     }
     locations
 }
