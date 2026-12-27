@@ -156,6 +156,18 @@ pub struct FunctionBody {
 }
 
 impl FunctionBody {
+    pub fn append_instruction(&mut self, block: BlockId, inst: Instruction) -> InstId {
+        let block = &mut self.blocks[usize::from(block)];
+        assert!(
+            block.terminator.is_none(),
+            "cannot append an instruction to a terminated block"
+        );
+        let id = InstId(self.instructions.len() as u32);
+        self.instructions.push(inst);
+        block.instructions.push(id);
+        id
+    }
+
     /// 按块编号收集每条入边的前驱，保留重复边。尚无终结指令的块没有出边。
     pub fn predecessors(&self) -> Vec<Vec<BlockId>> {
         let mut preds = vec![Vec::new(); self.blocks.len()];

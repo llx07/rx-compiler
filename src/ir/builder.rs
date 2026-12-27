@@ -96,19 +96,7 @@ impl Builder {
     fn append_instruction(&mut self, kind: InstructionKind) -> InstId {
         let inst = self.build_instruction(kind);
         let block_id = self.current_block_id.expect("no insertion block selected");
-        let body = self.body_mut();
-        let block = body
-            .blocks
-            .get_mut(block_id.0 as usize)
-            .expect("insertion block must exist");
-        assert!(
-            block.terminator.is_none(),
-            "cannot append an instruction to a terminated block"
-        );
-        let id = InstId(body.instructions.len() as u32);
-        body.instructions.push(inst);
-        block.instructions.push(id);
-        id
+        self.body_mut().append_instruction(block_id, inst)
     }
 
     pub fn create_block(&mut self) -> BlockId {
