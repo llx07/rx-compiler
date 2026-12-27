@@ -502,22 +502,23 @@ impl IrLowerer<'_> {
         let index = self.lower_expr(&expr.index)?.as_value(self);
 
         let ty = self.semantic.node_ty(id).unwrap().clone();
-        let ir_ty = self.lower_ty(ty.clone());
-        let base = match base.ty() {
-            Ty::Array { .. } => base.as_place(self),
-            Ty::Vec(_) => base
-                .field(
-                    0,
-                    Ty::Ref {
-                        is_mut: false,
-                        inner: Box::new(ty.clone()),
-                    },
-                    self,
-                )
-                .as_value(self),
+        let (ir_ty, base, indices) = match base.ty() {
+            Ty::Array { .. } => (
+                self.lower_ty(base.ty().clone()),
+                base.as_place(self),
+                vec![Operand::const_i32(0), index],
+            ),
+            Ty::Vec(_) => {
+                let data_ty = Ty::Ref {
+                    is_mut: false,
+                    inner: Box::new(ty.clone()),
+                };
+                let data = base.field(0, data_ty, self).as_value(self);
+                (self.lower_ty(ty.clone()), data, vec![index])
+            }
             _ => unreachable!("base of index must resolve to an array or Vec"),
         };
-        let ptr = self.builder.get_element_ptr(ir_ty, base, vec![index]);
+        let ptr = self.builder.get_element_ptr(ir_ty, base, indices);
         Ok(LoweredExpr::place(ty, ptr))
     }
 

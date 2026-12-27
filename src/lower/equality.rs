@@ -144,11 +144,18 @@ impl IrLowerer<'_> {
                 });
 
                 self.builder.position_at_end(body);
-                let ir_ty = self.lower_ty(elem.as_ref().clone());
-                let lhs = self
-                    .builder
-                    .get_element_ptr(ir_ty.clone(), lhs_data, vec![index]);
-                let rhs = self.builder.get_element_ptr(ir_ty, rhs_data, vec![index]);
+                let (source_ty, indices) = match ty {
+                    Ty::Array { .. } => (
+                        self.lower_ty(ty.clone()),
+                        vec![Operand::const_i32(0), index],
+                    ),
+                    Ty::Vec(_) => (self.lower_ty(elem.as_ref().clone()), vec![index]),
+                    _ => unreachable!(),
+                };
+                let [lhs, rhs] = [lhs_data, rhs_data].map(|data| {
+                    self.builder
+                        .get_element_ptr(source_ty.clone(), data, indices.clone())
+                });
                 let lhs = LoweredExpr::place(elem.as_ref().clone(), lhs);
                 let rhs = LoweredExpr::place(elem.as_ref().clone(), rhs);
                 let equal = self
