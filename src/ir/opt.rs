@@ -32,15 +32,19 @@ pub fn optimize(module: &mut ir::Module) {
             .expect("required runtime function must be declared");
         ir::FunctionId(index as u32)
     };
-    let memset = runtime("memset");
-    let memmove = runtime("memmove");
     // 内建类型先声明，首个匹配项是内建 Vec。
     let vec_struct = module
         .structs
         .iter()
         .position(|def| def.name == "__rx_vec")
         .expect("Vec must be declared");
-    let vec_struct = ir::StructId(vec_struct as u32);
+    let runtime = loop_idiom::Runtime {
+        memset: runtime("memset"),
+        memmove: runtime("memmove"),
+        vec_grow: runtime("__rx_vec_grow"),
+        vec_new: runtime("__rx_vec_new_with_size"),
+        vec_struct: ir::StructId(vec_struct as u32),
+    };
     for function in &mut module.functions {
         if let Some(body) = &mut function.body {
             if inlined {
@@ -65,7 +69,7 @@ pub fn optimize(module: &mut ir::Module) {
                 changed |= licm::run(body, &non_capturing, &module.structs);
                 // 等不变加载外提稳定后，再引入批量内存调用。
                 if !changed {
-                    changed |= loop_idiom::run(body, memset, memmove, vec_struct);
+                    changed |= loop_idiom::run(body, &runtime);
                 }
                 if !changed {
                     break;

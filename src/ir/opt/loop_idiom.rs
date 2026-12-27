@@ -20,29 +20,33 @@ pub(super) struct CountedLoop {
     pub predicate: IntPredicate,
 }
 
-pub(super) fn run(
-    body: &mut FunctionBody,
-    memset: FunctionId,
-    memmove: FunctionId,
-    vec_struct: StructId,
-) -> bool {
+pub(super) struct Runtime {
+    pub memset: FunctionId,
+    pub memmove: FunctionId,
+    pub vec_grow: FunctionId,
+    pub vec_new: FunctionId,
+    pub vec_struct: StructId,
+}
+
+pub(super) fn run(body: &mut FunctionBody, runtime: &Runtime) -> bool {
     let dom = DomInfo::new(body);
     for loop_ in find_loops(body, &dom) {
         let Some(counted) = match_counted_loop(body, &loop_, &dom) else {
             continue;
         };
         let latch = &body.blocks[usize::from(counted.latch)];
-        if counted.predicate != IntPredicate::Ult
-            || loop_.blocks.len() != 2
-            || !matches!(latch.terminator, Some(Terminator::Br(target)) if target == counted.header)
-        {
+        if !matches!(latch.terminator, Some(Terminator::Br(target)) if target == counted.header) {
             continue;
         }
         let instructions = &latch.instructions;
-        let idiom = match_fill(body, &counted, instructions)
-            .or_else(|| match_copy(body, &counted, instructions, vec_struct));
+        let idiom = match loop_.blocks.len() {
+            2 if counted.predicate == IntPredicate::Ult => match_fill(body, &counted, instructions)
+                .or_else(|| match_copy(body, &counted, instructions, runtime.vec_struct)),
+            4 if counted.start == Operand::const_i32(0) => match_vec_init(body, &counted, runtime),
+            _ => continue,
+        };
         if let Some(idiom) = idiom {
-            rewrite_loop(body, &counted, idiom, memset, memmove);
+            rewrite_loop(body, &counted, idiom, runtime);
             return true;
         }
     }
@@ -219,6 +223,12 @@ pub(super) fn match_counted_loop(
 }
 
 enum MemoryIdiom {
+    VecInit {
+        vec: Operand,
+        data_ptr: InstId,
+        byte: u32,
+        element_size: u32,
+    },
     Fill {
         dst: InstId,
         byte: u32,
@@ -252,17 +262,7 @@ fn match_fill(
     if *ptr != Operand::Instruction(address) {
         return None;
     }
-    let (byte, element_size) = match (ty, *value) {
-        (IrTy::I1, Operand::Constant(Constant::I1(value))) => (u32::from(value), 1),
-        (IrTy::I32, Operand::Constant(Constant::I32(value))) => {
-            let byte = value & 0xff;
-            if value != byte * 0x0101_0101 {
-                return None;
-            }
-            (byte, 4)
-        }
-        _ => return None,
-    };
+    let (byte, element_size) = fill_value(ty, *value)?;
 
     let InstructionKind::GetElementPtr {
         source_ty, indices, ..
@@ -282,6 +282,20 @@ fn match_fill(
         dst: address,
         byte,
         element_size,
+    })
+}
+
+fn fill_value(ty: &IrTy, value: Operand) -> Option<(u32, u32)> {
+    Some(match (ty, value) {
+        (IrTy::I1, Operand::Constant(Constant::I1(value))) => (u32::from(value), 1),
+        (IrTy::I32, Operand::Constant(Constant::I32(value))) => {
+            let byte = value & 0xff;
+            if value != byte * 0x0101_0101 {
+                return None;
+            }
+            (byte, 4)
+        }
+        _ => return None,
     })
 }
 
@@ -338,12 +352,125 @@ fn match_copy(
     })
 }
 
+
+fn match_vec_init(
+    body: &FunctionBody,
+    counted: &CountedLoop,
+    runtime: &Runtime,
+) -> Option<MemoryIdiom> {
+    use InstructionKind::*;
+    use Operand::Instruction as inst;
+    let int = Operand::const_i32;
+
+    let block = |id: BlockId| &body.blocks[usize::from(id)];
+    let kind = |id: InstId| &body.instructions[usize::from(id)].kind;
+    let Terminator::CondBr {
+        then_block: check, ..
+    } = block(counted.header).terminator.as_ref()?
+    else {
+        return None;
+    };
+    let Terminator::CondBr {
+        condition,
+        then_block: grow,
+        else_block,
+    } = block(*check).terminator.as_ref()?
+    else {
+        return None;
+    };
+    let &[data, len, cap, n, capacity, full] = block(*check).instructions.as_slice() else {
+        return None;
+    };
+    let &[call] = block(*grow).instructions.as_slice() else {
+        return None;
+    };
+    let &[buf, slot, store, next, update, inc] = block(counted.latch).instructions.as_slice()
+    else {
+        return None;
+    };
+    let Store { ty, value, ptr } = kind(store) else {
+        return None;
+    };
+    let (byte, element_size) = fill_value(ty, *value)?;
+    let Call { function, args } = kind(call) else {
+        return None;
+    };
+    let &[vec, size] = args.as_slice() else {
+        return None;
+    };
+    let field = |id, index| {
+        matches!(kind(id), GetElementPtr {
+            source_ty: IrTy::Struct(s), ptr, indices,
+        } if *s == runtime.vec_struct && *ptr == vec && indices == &[int(0), int(index)])
+    };
+
+    // 前置块末尾必须刚好将同一个 Vec 初始化为空。
+    let &[
+        ..,
+        data_ptr,
+        init_data,
+        len_ptr,
+        init_len,
+        cap_ptr,
+        init_cap,
+    ] = block(counted.preheader).instructions.as_slice()
+    else {
+        return None;
+    };
+    let stores = |id, addr, val| {
+        matches!(kind(id), Store { ptr, value, .. }
+            if *ptr == inst(addr) && *value == val)
+    };
+    if !field(data_ptr, 0)
+        || !stores(init_data, data_ptr, Operand::Constant(Constant::Null))
+        || !field(len_ptr, 1)
+        || !stores(init_len, len_ptr, int(0))
+        || !field(cap_ptr, 2)
+        || !stores(init_cap, cap_ptr, int(0))
+    {
+        return None;
+    }
+
+    // 只接受一次标准 push，满容量时扩容，两条路径都在回边块追加元素。
+    if *else_block != counted.latch
+        || *condition != inst(full)
+        || !field(data, 0)
+        || !field(len, 1)
+        || !field(cap, 2)
+        || !matches!(kind(n), Load { ty: IrTy::I32, ptr } if *ptr == inst(len))
+        || !matches!(kind(capacity), Load { ty: IrTy::I32, ptr } if *ptr == inst(cap))
+        || !matches!(kind(full), ICmp { predicate: IntPredicate::Eq, lhs, rhs }
+            if *lhs == inst(n) && *rhs == inst(capacity))
+        || *function != runtime.vec_grow
+        || size != int(element_size)
+        || !matches!(block(*grow).terminator, Some(Terminator::Br(b)) if b == counted.latch)
+    {
+        return None;
+    }
+    if !matches!(kind(buf), Load { ty: IrTy::Ptr, ptr } if *ptr == inst(data))
+        || !matches!(kind(slot), GetElementPtr { source_ty, ptr, indices }
+            if source_ty == ty && *ptr == inst(buf) && indices == &[inst(n)])
+        || *ptr != inst(slot)
+        || !matches!(kind(next), Binary { op: BinaryOp::Add, lhs, rhs }
+            if *lhs == inst(n) && *rhs == int(1))
+        || !stores(update, len, inst(next))
+        || inc != counted.increment
+    {
+        return None;
+    }
+    Some(MemoryIdiom::VecInit {
+        vec,
+        data_ptr,
+        byte,
+        element_size,
+    })
+}
+
 fn rewrite_loop(
     body: &mut FunctionBody,
     counted: &CountedLoop,
     idiom: MemoryIdiom,
-    memset: FunctionId,
-    memmove: FunctionId,
+    runtime: &Runtime,
 ) {
     let header = &mut body.blocks[usize::from(counted.header)];
     let compare = header.instructions[1];
@@ -356,23 +483,55 @@ fn rewrite_loop(
         rhs: counted.bound,
     };
 
+    let mut set_start = |address: InstId| {
+        let InstructionKind::GetElementPtr { indices, .. } =
+            &mut body.instructions[usize::from(address)].kind
+        else {
+            unreachable!();
+        };
+        *indices.last_mut().unwrap() = counted.start;
+    };
     let (function, dst, source, element_size, instructions) = match idiom {
+        MemoryIdiom::VecInit {
+            data_ptr,
+            byte,
+            element_size,
+            ..
+        } => {
+            let Some(Terminator::CondBr { then_block, .. }) = &mut header.terminator else {
+                unreachable!();
+            };
+            // 把 header 直接接入 latch
+            *then_block = counted.latch;
+            (
+                runtime.memset,
+                data_ptr,
+                Operand::const_i32(byte),
+                element_size,
+                vec![],
+            )
+        }
         MemoryIdiom::Fill {
             dst,
             byte,
             element_size,
-        } => (
-            memset,
-            dst,
-            Operand::const_i32(byte),
-            element_size,
-            vec![dst],
-        ),
+        } => {
+            set_start(dst);
+            (
+                runtime.memset,
+                dst,
+                Operand::const_i32(byte),
+                element_size,
+                vec![dst],
+            )
+        }
         MemoryIdiom::Copy { src, dst } => {
             let [.., src_addr] = src;
             let [.., dst_addr] = dst;
+            set_start(src_addr);
+            set_start(dst_addr);
             (
-                memmove,
+                runtime.memmove,
                 dst_addr,
                 Operand::Instruction(src_addr),
                 4,
@@ -380,19 +539,6 @@ fn rewrite_loop(
             )
         }
     };
-
-    // 填充只改目标地址，拷贝同时改源地址。
-    for operand in [Operand::Instruction(dst), source] {
-        let Operand::Instruction(address) = operand else {
-            continue;
-        };
-        let InstructionKind::GetElementPtr { indices, .. } =
-            &mut body.instructions[usize::from(address)].kind
-        else {
-            unreachable!();
-        };
-        *indices.last_mut().unwrap() = counted.start;
-    }
 
     let latch = &mut body.blocks[usize::from(counted.latch)];
     latch.instructions = instructions;
@@ -404,19 +550,45 @@ fn rewrite_loop(
             counted.latch,
             Instruction {
                 kind,
-                result_ty: Some(ty),
+                result_ty: (ty != IrTy::Void).then_some(ty),
             },
         ))
     };
 
+    // 闭区间只用于空 Vec 逐个追加，保证起点为 0
+    let (op, rhs) = if counted.predicate == IntPredicate::Ule {
+        (BinaryOp::Add, Operand::const_i32(1))
+    } else {
+        (BinaryOp::Sub, counted.start)
+    };
     let count = append(
         InstructionKind::Binary {
-            op: BinaryOp::Sub,
+            op,
             lhs: counted.bound,
-            rhs: counted.start,
+            rhs,
         },
         IrTy::I32,
     );
+    let mut dst = Operand::Instruction(dst);
+
+    // 初始化 vec
+    if let MemoryIdiom::VecInit { vec, .. } = idiom {
+        append(
+            InstructionKind::Call {
+                function: runtime.vec_new,
+                args: vec![vec, count, Operand::const_i32(element_size)],
+            },
+            IrTy::Void,
+        );
+        dst = append( // 重新读取 data 指针
+            InstructionKind::Load {
+                ty: IrTy::Ptr,
+                ptr: dst,
+            },
+            IrTy::Ptr,
+        );
+    }
+
     let bytes = if element_size == 1 {
         count
     } else {
@@ -432,7 +604,7 @@ fn rewrite_loop(
     append(
         InstructionKind::Call {
             function,
-            args: vec![Operand::Instruction(dst), source, bytes],
+            args: vec![dst, source, bytes],
         },
         IrTy::Ptr,
     );
