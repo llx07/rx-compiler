@@ -1,5 +1,6 @@
 mod aa;
 mod dce;
+mod div_pow2;
 mod dom;
 mod gvn;
 mod inline;
@@ -62,6 +63,7 @@ pub fn optimize(module: &mut ir::Module) {
             loop {
                 let mut changed = false;
                 changed |= simplify_inst::run(body);
+                changed |= div_pow2::run(body);
                 changed |= simplify_cfg::run(body);
                 changed |= uce::run(body);
                 changed |= gvn::run(body);

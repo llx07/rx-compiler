@@ -217,12 +217,11 @@ fn reduce_strength(instruction: &Instruction) -> Option<Simplification> {
         let Const(I32(value)) = rhs else {
             return None;
         };
-        let power_of_two = value.is_power_of_two();
         let (op, lhs, rhs) = match op {
             Mul | SDiv if value == u32::MAX => (Sub, Operand::const_i32(0), lhs),
-            Mul if power_of_two => (Shl, lhs, Operand::const_i32(value.trailing_zeros())),
-            UDiv if power_of_two => (LShr, lhs, Operand::const_i32(value.trailing_zeros())),
-            URem if power_of_two => (And, lhs, Operand::const_i32(value - 1)),
+            Mul if value.is_power_of_two() => {
+                (Shl, lhs, Operand::const_i32(value.trailing_zeros()))
+            }
             _ => return None,
         };
         Some(Simplification::Rewrite(InstructionKind::Binary {
