@@ -35,15 +35,26 @@ fn linear_scan(intervals: Vec<Interval>, frame: &mut StackFrame) -> Vec<Option<A
             }
         }
         let free = |reg: &Register| conflicts[*reg as usize] == 0;
+        let copy_preferences = interval
+            .copy_partners
+            .iter()
+            .filter_map(|partner| match locations[partner.0 as usize] {
+                Some(AllocatedLocation::Register(physical)) => Some(physical),
+                _ => None,
+            });
         let available = if interval.crosses_call {
-            Register::CALLEE_SAVED.into_iter().find(free)
+            copy_preferences
+                .filter(|reg| Register::CALLEE_SAVED.contains(reg))
+                .chain(Register::CALLEE_SAVED)
+                .find(free)
         } else {
             let used_callee_saved = Register::CALLEE_SAVED
                 .into_iter()
                 .filter(|&reg| used[reg as usize]);
             interval
-                .preferred
+                .abi_preference
                 .into_iter()
+                .chain(copy_preferences)
                 .chain(used_callee_saved)
                 .chain(Register::CALLER_SAVED)
                 .chain(Register::CALLEE_SAVED)

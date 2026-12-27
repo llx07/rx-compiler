@@ -17,7 +17,8 @@ pub(super) struct Interval {
     /// 整个区间的读写次数，不计基本块边界的活跃标记。
     pub weight: usize,
     pub crosses_call: bool,
-    pub preferred: Option<Register>,
+    pub abi_preference: Option<Register>,
+    pub copy_partners: Vec<VReg>,
 }
 
 impl Interval {
@@ -87,8 +88,18 @@ fn interval_for(intervals: &mut HashMap<VReg, Interval>, reg: VReg) -> &mut Inte
         ranges: Vec::new(),
         weight: 0,
         crosses_call: false,
-        preferred: None,
+        abi_preference: None,
+        copy_partners: Vec::new(),
     })
+}
+
+fn record_copy_preference(intervals: &mut HashMap<VReg, Interval>, dst: VReg, src: Operand<VReg>) {
+    if let Operand::Location(src) = src
+        && dst != src
+    {
+        interval_for(intervals, dst).copy_partners.push(src);
+        interval_for(intervals, src).copy_partners.push(dst);
+    }
 }
 
 pub(super) fn build_intervals(function: &VirtualFunction) -> Vec<Interval> {
@@ -100,7 +111,7 @@ pub(super) fn build_intervals(function: &VirtualFunction) -> Vec<Interval> {
         let interval = interval_for(&mut intervals, reg);
         interval.ranges.push(Range { start: 0, end: 0 });
         interval.weight += 1;
-        interval.preferred = Register::ARGUMENT_REGISTERS.get(index).copied();
+        interval.abi_preference = Register::ARGUMENT_REGISTERS.get(index).copied();
     }
 
     // 闭区间中奇数位置读、偶数位置写，终结指令也占两个位置。
@@ -116,7 +127,7 @@ pub(super) fn build_intervals(function: &VirtualFunction) -> Vec<Interval> {
             let interval = interval_for(&mut intervals, reg);
             interval.weight += 1;
             if matches!(block.terminator, Terminator::Ret(_)) {
-                interval.preferred.get_or_insert(Register::A0);
+                interval.abi_preference.get_or_insert(Register::A0);
             }
         });
 
@@ -129,22 +140,33 @@ pub(super) fn build_intervals(function: &VirtualFunction) -> Vec<Interval> {
                 interval.ranges.push(Range { start, end });
                 interval.weight += 1;
             });
-            // 此时已排除调用结果，还未加入仅用于本次传参的值。
-            if let Instruction::Call { args, dst, .. } = inst {
-                for &reg in live.keys() {
-                    interval_for(&mut intervals, reg).crosses_call = true;
+            match inst {
+                Instruction::Copy { dst, src } => {
+                    record_copy_preference(&mut intervals, *dst, *src);
                 }
-                // 定义处的偏好覆盖使用处的偏好。
-                if let Some(reg) = dst {
-                    intervals.get_mut(reg).unwrap().preferred = Some(Register::A0);
-                }
-                for (arg, physical) in args.iter().zip(Register::ARGUMENT_REGISTERS) {
-                    if let Operand::Location(reg) = arg {
-                        interval_for(&mut intervals, *reg)
-                            .preferred
-                            .get_or_insert(physical);
+                Instruction::ParallelCopy(copies) => {
+                    for &(dst, src) in copies {
+                        record_copy_preference(&mut intervals, dst, src);
                     }
                 }
+                Instruction::Call { args, dst, .. } => {
+                    // 此时已排除调用结果，还未加入仅用于本次传参的值。
+                    for &reg in live.keys() {
+                        interval_for(&mut intervals, reg).crosses_call = true;
+                    }
+                    // 定义处的偏好覆盖使用处的偏好。
+                    if let Some(reg) = dst {
+                        intervals.get_mut(reg).unwrap().abi_preference = Some(Register::A0);
+                    }
+                    for (arg, physical) in args.iter().zip(Register::ARGUMENT_REGISTERS) {
+                        if let Operand::Location(reg) = arg {
+                            interval_for(&mut intervals, *reg)
+                                .abi_preference
+                                .get_or_insert(physical);
+                        }
+                    }
+                }
+                _ => {}
             }
             inst.for_each_use(|reg| {
                 live.entry(reg).or_insert(read);
