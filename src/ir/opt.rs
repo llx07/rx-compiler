@@ -1,5 +1,6 @@
 mod dce;
 mod dom;
+mod gvn;
 mod inline;
 mod mem2reg;
 mod simplify_cfg;
@@ -7,7 +8,7 @@ mod simplify_inst;
 mod sroa;
 mod uce;
 
-use crate::ir;
+use crate::ir::{self, FunctionBody, Operand};
 
 pub fn optimize(module: &mut ir::Module) {
     for function in &mut module.functions {
@@ -37,11 +38,44 @@ pub fn optimize(module: &mut ir::Module) {
                 changed |= simplify_inst::run(body);
                 changed |= simplify_cfg::run(body);
                 changed |= uce::run(body);
+                changed |= gvn::run(body);
                 changed |= dce::run(body);
                 if !changed {
                     break;
                 }
             }
         }
+    }
+}
+
+fn apply_replacements(body: &mut FunctionBody, replacements: &[Option<Operand>]) -> bool {
+    if replacements.iter().all(Option::is_none) {
+        return false;
+    }
+
+    let replace = |operand: &mut Operand| replace_operand(operand, replacements);
+    for block in &mut body.blocks {
+        block
+            .instructions
+            .retain(|&id| replacements[usize::from(id)].is_none());
+        for &id in &block.instructions {
+            body.instructions[usize::from(id)]
+                .kind
+                .for_each_operand_mut(replace);
+        }
+        block
+            .terminator
+            .as_mut()
+            .expect("block must have a terminator")
+            .for_each_operand_mut(replace);
+    }
+    true
+}
+
+fn replace_operand(operand: &mut Operand, replacements: &[Option<Operand>]) {
+    while let Operand::Instruction(id) = *operand
+        && let Some(replacement) = replacements[usize::from(id)]
+    {
+        *operand = replacement;
     }
 }

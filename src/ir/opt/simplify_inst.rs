@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 
+use super::{apply_replacements, replace_operand};
 use crate::ir::{
     BinaryOp, BlockId,
     Constant::{self, I1, I32},
@@ -51,36 +52,10 @@ pub(super) fn run(body: &mut FunctionBody) -> bool {
         changed = true;
     }
 
-    if !changed {
-        return false;
+    if changed {
+        apply_replacements(body, &replacements);
     }
-
-    let instructions: &mut Vec<Instruction> = &mut body.instructions;
-    for block in &mut body.blocks {
-        block
-            .instructions
-            .retain(|&id| replacements[usize::from(id)].is_none());
-        for &id in &block.instructions {
-            instructions[usize::from(id)]
-                .kind
-                .for_each_operand_mut(|operand| replace_operand(operand, &replacements));
-        }
-
-        block
-            .terminator
-            .as_mut()
-            .expect("block must have a terminator")
-            .for_each_operand_mut(|value| replace_operand(value, &replacements));
-    }
-    true
-}
-
-fn replace_operand(operand: &mut Operand, replacements: &[Option<Operand>]) {
-    while let Operand::Instruction(id) = *operand
-        && let Some(replacement) = replacements[usize::from(id)]
-    {
-        *operand = replacement;
-    }
+    changed
 }
 
 fn simplify_phi(index: usize, incoming: &[(BlockId, Operand)]) -> Option<Simplification> {
