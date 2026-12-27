@@ -4,6 +4,7 @@ mod inline;
 mod mem2reg;
 mod simplify_cfg;
 mod simplify_inst;
+mod sroa;
 mod uce;
 
 use crate::ir;
@@ -23,8 +24,13 @@ pub fn optimize(module: &mut ir::Module) {
                 simplify_cfg::run(body);
                 uce::run(body);
             }
-            // 提升保存引用的栈槽后，被引用的变量也可能满足提升条件。
-            while mem2reg::run(body) {}
+            // 先消除保存引用的栈槽，再提升拆分产生的标量栈槽。
+            loop {
+                while mem2reg::run(body) {}
+                if !sroa::run(body, &module.structs) {
+                    break;
+                }
+            }
 
             loop {
                 let mut changed = false;
